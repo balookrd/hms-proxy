@@ -21,6 +21,7 @@ For a Russian version, see [CHANGELOG.md](CHANGELOG.md).
 
 ### Fixed
 
+- **Startup failure logging in `HmsProxyApplication.main`**: unhandled `Exception` and `Error` failures during configuration loading and proxy startup (as well as modular-JDK Kerberos hints) are now logged via `LOG.error(...)` to the main log before rethrowing, instead of only being written to `stderr`.
 - **Merge-with-default catalog priority and isolation in `CatalogRouter` and `GetAllDatabasesHandler`**:
   - Replaced the flat `dynamicMergedDatabases` map with per-catalog database sets (`mergedCatalogDatabases`), resolving unprefixed databases strictly in declared `catalogs=` priority order. Previously, `get_all_databases` / `get_databases` (`SHOW DATABASES`) overwrote shared database names from higher-priority merged catalogs with the last catalog in the list.
   - Hardened `GetAllDatabasesHandler.updateMergedRoutingTable` against degraded fanout: when the default catalog or a higher-priority merged catalog is missing from `fanoutResults`, lower-priority merged catalogs are not updated, and databases hidden by `expose-db-patterns` / `expose-mode` are filtered out before updating the router.

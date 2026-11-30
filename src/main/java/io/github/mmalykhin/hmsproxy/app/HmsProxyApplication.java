@@ -127,6 +127,11 @@ public final class HmsProxyApplication {
         }
       }
     } catch (Exception e) {
+      logStartupFailure(e);
+      emitKerberosJvmHint(e);
+      throw e;
+    } catch (Error e) {
+      logStartupFailure(e);
       emitKerberosJvmHint(e);
       throw e;
     } finally {
@@ -164,19 +169,25 @@ public final class HmsProxyApplication {
         "hms-proxy-shutdown"));
   }
 
+  private static void logStartupFailure(Throwable error) {
+    LOG.error("HMS proxy startup/runtime failed: {}", error.getMessage(), error);
+  }
+
   private static void emitKerberosJvmHint(Throwable error) {
     if (!containsKerberosModuleAccessFailure(error)) {
       return;
     }
 
-    System.err.println("Kerberos startup failed because Hadoop 2.x is running on a modular JDK.");
-    System.err.println(
-        "Start the proxy with JVM flags "
-            + "--add-opens=java.security.jgss/sun.security.krb5=ALL-UNNAMED "
-            + "and --add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED.");
-    System.err.println(
-        "Also make sure a readable krb5.conf is available, for example via "
-            + "-Djava.security.krb5.conf=/etc/krb5.conf.");
+    String line1 = "Kerberos startup failed because Hadoop 2.x is running on a modular JDK.";
+    String line2 = "Start the proxy with JVM flags "
+        + "--add-opens=java.security.jgss/sun.security.krb5=ALL-UNNAMED "
+        + "and --add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED.";
+    String line3 = "Also make sure a readable krb5.conf is available, for example via "
+        + "-Djava.security.krb5.conf=/etc/krb5.conf.";
+    LOG.error("{}\n{}\n{}", line1, line2, line3);
+    System.err.println(line1);
+    System.err.println(line2);
+    System.err.println(line3);
   }
 
   private static boolean containsKerberosModuleAccessFailure(Throwable error) {

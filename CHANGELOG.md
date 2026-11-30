@@ -21,6 +21,7 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ### Исправлено
 
+- **Логирование ошибок старта в `HmsProxyApplication.main`**: необработанные `Exception` и `Error` при загрузке конфигурации и запуске прокси (а также подсказка по флагам Kerberos на модульных JDK) теперь логируются через `LOG.error(...)` в основной лог до проброса наружу, а не только попадают в `stderr`.
 - **Приоритет и изоляция слияния каталогов (`merge-with-default`) в `CatalogRouter` и `GetAllDatabasesHandler`**:
   - Вместо плоской карты `dynamicMergedDatabases` известные базы каждого `merge-with-default`-каталога теперь хранятся раздельно (`mergedCatalogDatabases`), а выбор целевого каталога выполняется строго по порядку объявления в `catalogs=`. Ранее вызов `get_all_databases` / `get_databases` (`SHOW DATABASES`) перезаписывал одноимённые базы приоритетного каталога последним каталогом в списке.
   - В `GetAllDatabasesHandler.updateMergedRoutingTable` добавлена защита от деградированного fanout: если `default-catalog` или более приоритетный `merge-with-default`-каталог не ответил в `fanoutResults`, таблицы маршрутизации менее приоритетных каталогов не обновляются, а скрытые через `expose-db-patterns` / `expose-mode` базы отфильтровываются до записи в роутер.
