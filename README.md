@@ -678,12 +678,16 @@ Proxy также пишет один structured audit log на каждый за
 ### Grafana dashboard
 
 Готовый Grafana dashboard лежит в
-`monitoring/grafana/hms-proxy-dashboard.json`. В нём уже есть панели по request rate, latency,
-backend failures, fallbacks, default-catalog routing и ambiguous routing, ряд Iceberg
-REST (request rate, error ratio и квантили латентности REST-listener'а, разбивки по HTTP-статусу,
-catalog prefix и route, и stat «listener up»), а также отдельная секция JVM Memory:
-использование heap-памяти, предел и процент утилизации, non-heap память, детальная разбивка
-по пулам памяти и NIO buffer pools (direct и mapped буферы).
+`monitoring/grafana/hms-proxy-dashboard.json` (совместим с Grafana 9.4+ / 11.x, верхняя секция
+**Liveness & Circuit Breakers** открыта по умолчанию, остальные секции свёрнуты). Он покрывает все
+метрики `hms_proxy_*`: liveness инстансов и бэкендов (включая состояние circuit breaker'ов и время с
+последнего успешного вызова/пробы), request rate, latency, backend failures, compatibility fallbacks,
+session pool timeouts / validations / non-replayed calls, adaptive timeout, маршрутизацию
+(default-catalog, ambiguous routing, cross-DC/shadow catalog fallbacks, split multi-catalog locks),
+rate limiting, metadata filtering, synthetic read locks, impersonation pool и отмену delegation
+token'ов, Iceberg REST и Iceberg pointer guard, metadata cache (включая фоновый refresh и шину
+распределённой инвалидации в ZooKeeper), Apache Ranger и JVM Memory (с разбивкой heap/non-heap по
+`instance`, пулами памяти used/committed/max и NIO buffer pools).
 
 ### Selective federation exposure
 

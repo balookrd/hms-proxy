@@ -708,11 +708,16 @@ computed for output nobody reads.
 ### Grafana dashboard
 
 A ready-to-import Grafana dashboard is included in
-`monitoring/grafana/hms-proxy-dashboard.json`. It covers request rate, latency, backend failures,
-fallbacks, default-catalog routing, and ambiguous routing events, plus an Iceberg REST row
-(request rate, error ratio and latency quantiles of the REST listener, breakdowns by HTTP status,
-catalog prefix and route, and a listener-up stat), and a dedicated JVM Memory row: heap memory usage,
-max, and utilization percentage, non-heap memory, individual memory pools, and direct/mapped NIO buffer pools.
+`monitoring/grafana/hms-proxy-dashboard.json` (compatible with Grafana 9.4+ / 11.x, with the top
+**Liveness & Circuit Breakers** row expanded by default and the remaining detail rows collapsed).
+It covers every `hms_proxy_*` metric: proxy and backend liveness (including circuit breaker state
+and time since last backend success/probe), request rate, latency, backend failures, compatibility
+fallbacks, session pool timeouts / validations / non-replayed calls, adaptive timeout, routing
+(default-catalog, ambiguous routing, cross-DC/shadow catalog fallbacks, split multi-catalog locks),
+rate limiting, metadata filtering, synthetic read locks, impersonation pool and delegation token
+cancellations, Iceberg REST and Iceberg pointer guard, metadata cache (including background
+refreshes and ZooKeeper distributed invalidation bus), Apache Ranger, and JVM Memory (per-`instance`
+heap/non-heap usage, used/committed/max memory pools, and direct/mapped NIO buffer pools).
 
 ### Selective federation exposure
 

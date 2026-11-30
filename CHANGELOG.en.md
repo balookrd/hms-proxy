@@ -10,6 +10,9 @@ For a Russian version, see [CHANGELOG.md](CHANGELOG.md).
 
 ### Added / Improved
 
+- **Full metric coverage and refreshed Grafana dashboard layout (`monitoring/grafana/hms-proxy-dashboard.json`)**:
+  - Added panels for all remaining `PrometheusMetrics` series: `hms_proxy_up`, `hms_proxy_backend_last_success_timestamp_seconds`, `hms_proxy_backend_circuit_state`, `hms_proxy_catalog_fallback_total`, `hms_proxy_lock_request_split_total`, `hms_proxy_backend_delegation_token_cancels_total`, `hms_proxy_iceberg_pointer_guard_events_total`, `hms_proxy_cache_invalidation_events_published_total`, `hms_proxy_cache_invalidation_events_received_total`, `hms_proxy_cache_invalidation_errors_total`, `hms_proxy_jvm_memory_pool_committed_bytes`, `hms_proxy_jvm_memory_pool_max_bytes`, and `hms_proxy_jvm_buffer_pool_count` (100% coverage of `hms_proxy_*` metrics).
+  - Updated `Heap Memory Usage` and `Non-Heap Memory Usage` to aggregate `sum by (instance)`, kept the top **Liveness & Circuit Breakers** row expanded with all remaining detail rows collapsed by default, and targeted `schemaVersion: 38` for Grafana 9.4+ / 11.x compatibility.
 - **Metadata caching for `*_req` table/partition reads and `CatalogRouter` sync on background refresh (`routing`)**:
   - Connected `GetTableReqHandler` to `TableMetadataCache` for non-ACID requests without `validWriteIdList` on non-Hive-4 backends (supporting `serve-stale-on-error` and DDL invalidation).
   - Connected `GetPartitionReqHandler`, `GetPartitionsReqHandler`, `GetPartitionsByNamesReqHandler`, and `GetPartitionsByFilterReqHandler` to `PartitionMetadataCache` using deterministic query signatures (`RoutingSupport.encodeQuerySignature`, extracted from `RoutingHandler`), including `validWriteIdList`, `get_col_stats`, `processorCapabilities`, `withAuth`, and `userName`/`groupNames`.

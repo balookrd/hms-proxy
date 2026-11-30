@@ -10,6 +10,9 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ### Добавлено / Улучшено
 
+- **Полное покрытие метрик и обновлённая раскладка Grafana dashboard (`monitoring/grafana/hms-proxy-dashboard.json`)**:
+  - Добавлены панели для всех недостающих метрик из `PrometheusMetrics`: `hms_proxy_up`, `hms_proxy_backend_last_success_timestamp_seconds`, `hms_proxy_backend_circuit_state`, `hms_proxy_catalog_fallback_total`, `hms_proxy_lock_request_split_total`, `hms_proxy_backend_delegation_token_cancels_total`, `hms_proxy_iceberg_pointer_guard_events_total`, `hms_proxy_cache_invalidation_events_published_total`, `hms_proxy_cache_invalidation_events_received_total`, `hms_proxy_cache_invalidation_errors_total`, `hms_proxy_jvm_memory_pool_committed_bytes`, `hms_proxy_jvm_memory_pool_max_bytes` и `hms_proxy_jvm_buffer_pool_count` (100% покрытие метрик `hms_proxy_*`).
+  - Графики `Heap Memory Usage` и `Non-Heap Memory Usage` переведены на разбивку `sum by (instance)`, верхний ряд **Liveness & Circuit Breakers** оставлен развёрнутым, а детальные ряды свёрнуты по умолчанию (`schemaVersion: 38` для совместимости с Grafana 9.4+ и 11.x).
 - **Кэширование `*_req`-вызовов чтения таблиц и партиций и синхронизация `CatalogRouter` при фоновом рефреше (`routing`)**:
   - `GetTableReqHandler` подключён к `TableMetadataCache` для не-ACID запросов без `validWriteIdList` на не-Hive-4 бэкендах (включая `serve-stale-on-error` и инвалидацию при DDL-мутациях).
   - `GetPartitionReqHandler`, `GetPartitionsReqHandler`, `GetPartitionsByNamesReqHandler` и `GetPartitionsByFilterReqHandler` подключены к `PartitionMetadataCache` с детерминированной сигнатурой запроса (`RoutingSupport.encodeQuerySignature`, вынесенной из `RoutingHandler`), включая `validWriteIdList`, `get_col_stats`, `processorCapabilities`, `withAuth`, `userName`/`groupNames`.
