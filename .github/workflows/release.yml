@@ -77,7 +77,10 @@ jobs:
 
           Next release tag: ${TAG}
 
-          Version is derived from git via jgitver, so no source changes are needed.
+          Version is derived from git via jgitver, so no pom.xml changes are needed.
+          Before tagging, move the ## [Unreleased] entries into ## [${TAG}] - $(date -u +%Y-%m-%d)
+          in CHANGELOG.md and CHANGELOG.en.md (and update compare links at the bottom), then commit and push to main.
+
           Create a signed tag locally on main:
 
             git fetch origin
