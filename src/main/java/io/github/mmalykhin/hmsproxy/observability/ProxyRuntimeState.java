@@ -22,6 +22,7 @@ public final class ProxyRuntimeState {
 
   private final long startedAtEpochSecond;
   private final ConcurrentMap<String, BackendRuntimeStatus> backends = new ConcurrentHashMap<>();
+  private final ConcurrentMap<String, Boolean> circuitBreakerOverrides = new ConcurrentHashMap<>();
 
   public ProxyRuntimeState(ProxyConfig config) {
     this.startedAtEpochSecond = Instant.now().getEpochSecond();
@@ -29,6 +30,9 @@ public final class ProxyRuntimeState {
     boolean pollingEnabled = config.latencyRouting().backendStatePolling().enabled();
     for (Map.Entry<String, CatalogConfig> entry : config.catalogs().entrySet()) {
       CatalogConfig catalog = entry.getValue();
+      if (catalog.circuitBreakerEnabled() != null) {
+        circuitBreakerOverrides.put(entry.getKey(), catalog.circuitBreakerEnabled());
+      }
       long baselineTimeoutMs = initialTimeoutMs(config, catalog);
       backends.put(entry.getKey(), new BackendRuntimeStatus(
           entry.getKey(),
@@ -54,12 +58,18 @@ public final class ProxyRuntimeState {
     return startedAtEpochSecond;
   }
 
+  private boolean isCircuitBreakerEnabled(String backend, LatencyRoutingConfig latencyRouting) {
+    Boolean override = circuitBreakerOverrides.get(backend);
+    return override != null ? override : latencyRouting.circuitBreaker().enabled();
+  }
+
   public BackendCallAdmission admitBackendCall(String backend, LatencyRoutingConfig latencyRouting) {
     AtomicReference<BackendCallAdmission> admissionRef = new AtomicReference<>();
     long nowMs = System.currentTimeMillis();
+    boolean circuitBreakerEnabled = isCircuitBreakerEnabled(backend, latencyRouting);
     backends.compute(backend, (ignored, current) -> {
       BackendRuntimeStatus status = statusOrDefault(backend, current, latencyRouting);
-      if (!latencyRouting.circuitBreaker().enabled()) {
+      if (!circuitBreakerEnabled) {
         admissionRef.set(new BackendCallAdmission(true, false, status.adaptiveTimeoutMs(), null, 0L));
         return status;
       }
@@ -139,9 +149,11 @@ public final class ProxyRuntimeState {
   ) {
     long nowEpochSecond = Instant.now().getEpochSecond();
     long nowMs = System.currentTimeMillis();
+    boolean circuitBreakerEnabled = isCircuitBreakerEnabled(backend, latencyRouting);
     backends.compute(backend, (ignored, current) ->
         statusOrDefault(backend, current, latencyRouting)
-            .onFailure(nowEpochSecond, nowMs, latencyMs, summarize(error), error, latencyRouting, false, halfOpenProbe));
+            .onFailure(nowEpochSecond, nowMs, latencyMs, summarize(error), error, latencyRouting,
+                circuitBreakerEnabled, false, halfOpenProbe));
   }
 
   public void recordBackendProbeFailure(
@@ -151,9 +163,11 @@ public final class ProxyRuntimeState {
   ) {
     long nowEpochSecond = Instant.now().getEpochSecond();
     long nowMs = System.currentTimeMillis();
+    boolean circuitBreakerEnabled = isCircuitBreakerEnabled(backend, latencyRouting);
     backends.compute(backend, (ignored, current) ->
         statusOrDefault(backend, current, latencyRouting)
-            .onFailure(nowEpochSecond, nowMs, 0L, summarize(error), error, latencyRouting, true, false));
+            .onFailure(nowEpochSecond, nowMs, 0L, summarize(error), error, latencyRouting,
+                circuitBreakerEnabled, true, false));
   }
 
   public BackendRuntimeStatus backendStatus(String backend) {
@@ -335,11 +349,12 @@ public final class ProxyRuntimeState {
         String errorSummary,
         Throwable error,
         LatencyRoutingConfig latencyRouting,
+        boolean circuitBreakerEnabled,
         boolean probe,
         boolean halfOpenProbe
     ) {
       boolean connectivityFailure = isConnectivityFailure(error) || isTimeoutFailure(error);
-      boolean circuitFailure = latencyRouting.circuitBreaker().enabled() && isCircuitFailure(error);
+      boolean circuitFailure = circuitBreakerEnabled && isCircuitFailure(error);
       int nextConsecutiveFailures =
           circuitFailure ? consecutiveFailures + 1 : consecutiveFailures;
       CircuitState nextCircuitState = circuitState;

@@ -184,6 +184,63 @@ public class BackendRoutingControllerAdmissionTest {
     Assert.assertFalse(state.backendStatus("catalog1").connected());
   }
 
+  @Test
+  public void perCatalogCircuitBreakerOverrideControlsCircuitIndependentlyOfGlobalFlag() {
+    LatencyRoutingConfig globalEnabled = new LatencyRoutingConfig(
+        new BackendStatePollingConfig(false, 10_000, 5_000L),
+        new AdaptiveTimeoutConfig(false, 2_000L, 1_000L, 10_000L, 4.0d, 0.2d),
+        new CircuitBreakerConfig(true, 2, 60_000L),
+        new HedgedReadConfig(false, 1, 30_000L),
+        DegradedRoutingPolicy.STRICT);
+    CatalogConfig hdpDisabled = catalogConfig("hdp", "hdp", null, null, Map.of("hive.metastore.uris", "thrift://hdp"))
+        .withCircuitBreakerEnabled(false);
+    CatalogConfig janusInherited = catalogConfig("janus", "janus", null, null, Map.of("hive.metastore.uris", "thrift://janus"));
+    Map<String, CatalogConfig> catalogs = new LinkedHashMap<>();
+    catalogs.put("hdp", hdpDisabled);
+    catalogs.put("janus", janusInherited);
+    ProxyConfig configGlobalOn = latencyAwareConfig(catalogs, globalEnabled);
+    ProxyRuntimeState stateGlobalOn = new ProxyObservability(configGlobalOn).runtimeState();
+
+    for (int i = 0; i < 4; i++) {
+      stateGlobalOn.recordBackendFailure("hdp", new TTransportException("connection reset"), 5L, globalEnabled);
+      stateGlobalOn.recordBackendFailure("janus", new TTransportException("connection reset"), 5L, globalEnabled);
+    }
+
+    Assert.assertEquals(ProxyRuntimeState.CircuitState.CLOSED, stateGlobalOn.backendStatus("hdp").circuitState());
+    Assert.assertEquals(0, stateGlobalOn.backendStatus("hdp").consecutiveFailures());
+    Assert.assertFalse("connectivity state must still reflect failures", stateGlobalOn.backendStatus("hdp").connected());
+    Assert.assertTrue(stateGlobalOn.backendStatus("hdp").degraded());
+    Assert.assertTrue(stateGlobalOn.admitBackendCall("hdp", globalEnabled).allowed());
+
+    Assert.assertEquals(ProxyRuntimeState.CircuitState.OPEN, stateGlobalOn.backendStatus("janus").circuitState());
+    Assert.assertFalse(stateGlobalOn.admitBackendCall("janus", globalEnabled).allowed());
+
+    LatencyRoutingConfig globalDisabled = new LatencyRoutingConfig(
+        new BackendStatePollingConfig(false, 10_000, 5_000L),
+        new AdaptiveTimeoutConfig(false, 2_000L, 1_000L, 10_000L, 4.0d, 0.2d),
+        new CircuitBreakerConfig(false, 2, 60_000L),
+        new HedgedReadConfig(false, 1, 30_000L),
+        DegradedRoutingPolicy.STRICT);
+    CatalogConfig hdpInherited = catalogConfig("hdp", "hdp", null, null, Map.of("hive.metastore.uris", "thrift://hdp"));
+    CatalogConfig janusEnabled = catalogConfig("janus", "janus", null, null, Map.of("hive.metastore.uris", "thrift://janus"))
+        .withCircuitBreakerEnabled(true);
+    Map<String, CatalogConfig> catalogsGlobalOff = new LinkedHashMap<>();
+    catalogsGlobalOff.put("hdp", hdpInherited);
+    catalogsGlobalOff.put("janus", janusEnabled);
+    ProxyConfig configGlobalOff = latencyAwareConfig(catalogsGlobalOff, globalDisabled);
+    ProxyRuntimeState stateGlobalOff = new ProxyObservability(configGlobalOff).runtimeState();
+
+    for (int i = 0; i < 3; i++) {
+      stateGlobalOff.recordBackendFailure("hdp", new TTransportException("connection reset"), 5L, globalDisabled);
+      stateGlobalOff.recordBackendFailure("janus", new TTransportException("connection reset"), 5L, globalDisabled);
+    }
+
+    Assert.assertEquals(ProxyRuntimeState.CircuitState.CLOSED, stateGlobalOff.backendStatus("hdp").circuitState());
+    Assert.assertTrue(stateGlobalOff.admitBackendCall("hdp", globalDisabled).allowed());
+    Assert.assertEquals(ProxyRuntimeState.CircuitState.OPEN, stateGlobalOff.backendStatus("janus").circuitState());
+    Assert.assertFalse(stateGlobalOff.admitBackendCall("janus", globalDisabled).allowed());
+  }
+
   private static BackendRuntime failingReconnectRuntime(
       ProxyConfig proxyConfig,
       CatalogConfig catalogConfig,

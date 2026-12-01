@@ -10,6 +10,7 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ### Добавлено / Улучшено
 
+- **Per-catalog управление circuit breaker (`catalog.<name>.circuit-breaker.enabled`)**: добавлен опциональный ключ для точечного включения/отключения circuit breaker'а по каталогу (при отсутствии наследует глобальный `routing.circuit-breaker.enabled`), что позволяет защищать удалённые WAN-каталоги, не переводя локальный default-каталог в `circuit_open`.
 - **Полное покрытие метрик и обновлённая раскладка Grafana dashboard (`monitoring/grafana/hms-proxy-dashboard.json`)**:
   - Добавлены панели для всех недостающих метрик из `PrometheusMetrics`: `hms_proxy_up`, `hms_proxy_backend_last_success_timestamp_seconds`, `hms_proxy_backend_circuit_state`, `hms_proxy_catalog_fallback_total`, `hms_proxy_lock_request_split_total`, `hms_proxy_backend_delegation_token_cancels_total`, `hms_proxy_iceberg_pointer_guard_events_total`, `hms_proxy_cache_invalidation_events_published_total`, `hms_proxy_cache_invalidation_events_received_total`, `hms_proxy_cache_invalidation_errors_total`, `hms_proxy_jvm_memory_pool_committed_bytes`, `hms_proxy_jvm_memory_pool_max_bytes` и `hms_proxy_jvm_buffer_pool_count` (100% покрытие метрик `hms_proxy_*`).
   - Графики `Heap Memory Usage` и `Non-Heap Memory Usage` переведены на разбивку `sum by (instance)`, верхний ряд **Liveness & Circuit Breakers** оставлен развёрнутым, а детальные ряды свёрнуты по умолчанию (`schemaVersion: 38` для совместимости с Grafana 9.4+ и 11.x).
@@ -24,6 +25,7 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ### Исправлено
 
+- **Изоляция ретраев в health-пробе бэкенда (`CatalogBackend.probeConnectivity`)**: на копии `HiveConf` для фоновых проб и `/readyz` теперь принудительно выставляются `connect.retries=1`, `failure.retries=0` и `client.connect.retry.delay=1s` (для обоих наборов ключей `hive.metastore.*` и `metastore.*`). Ранее высокие клиентские лимиты ретраев каталога (например, `24 × 5s = 120s`) наследовались пробой, блокировали поток пробы на несколько интервалов `backend-state-polling` и вызывали ложные `TimeoutException("previous probe still running")` с открытием circuit breaker'а.
 - **Логирование ошибок старта в `HmsProxyApplication.main`**: необработанные `Exception` и `Error` при загрузке конфигурации и запуске прокси (а также подсказка по флагам Kerberos на модульных JDK) теперь логируются через `LOG.error(...)` в основной лог до проброса наружу, а не только попадают в `stderr`.
 - **Приоритет и изоляция слияния каталогов (`merge-with-default`) в `CatalogRouter` и `GetAllDatabasesHandler`**:
   - Вместо плоской карты `dynamicMergedDatabases` известные базы каждого `merge-with-default`-каталога теперь хранятся раздельно (`mergedCatalogDatabases`), а выбор целевого каталога выполняется строго по порядку объявления в `catalogs=`. Ранее вызов `get_all_databases` / `get_databases` (`SHOW DATABASES`) перезаписывал одноимённые базы приоритетного каталога последним каталогом в списке.

@@ -10,6 +10,7 @@ For a Russian version, see [CHANGELOG.md](CHANGELOG.md).
 
 ### Added / Improved
 
+- **Per-catalog circuit breaker override (`catalog.<name>.circuit-breaker.enabled`)**: added an optional per-catalog toggle (inherits the global `routing.circuit-breaker.enabled` when omitted), allowing operators to protect remote WAN catalogs while keeping the local default catalog exempt from `circuit_open` rejections.
 - **Full metric coverage and refreshed Grafana dashboard layout (`monitoring/grafana/hms-proxy-dashboard.json`)**:
   - Added panels for all remaining `PrometheusMetrics` series: `hms_proxy_up`, `hms_proxy_backend_last_success_timestamp_seconds`, `hms_proxy_backend_circuit_state`, `hms_proxy_catalog_fallback_total`, `hms_proxy_lock_request_split_total`, `hms_proxy_backend_delegation_token_cancels_total`, `hms_proxy_iceberg_pointer_guard_events_total`, `hms_proxy_cache_invalidation_events_published_total`, `hms_proxy_cache_invalidation_events_received_total`, `hms_proxy_cache_invalidation_errors_total`, `hms_proxy_jvm_memory_pool_committed_bytes`, `hms_proxy_jvm_memory_pool_max_bytes`, and `hms_proxy_jvm_buffer_pool_count` (100% coverage of `hms_proxy_*` metrics).
   - Updated `Heap Memory Usage` and `Non-Heap Memory Usage` to aggregate `sum by (instance)`, kept the top **Liveness & Circuit Breakers** row expanded with all remaining detail rows collapsed by default, and targeted `schemaVersion: 38` for Grafana 9.4+ / 11.x compatibility.
@@ -24,6 +25,7 @@ For a Russian version, see [CHANGELOG.md](CHANGELOG.md).
 
 ### Fixed
 
+- **Single-attempt retries for backend health probes (`CatalogBackend.probeConnectivity`)**: the probe `HiveConf` copy used by background state polling and `/readyz` now forces `connect.retries=1`, `failure.retries=0`, and `client.connect.retry.delay=1s` (for both `hive.metastore.*` and `metastore.*` key prefixes). Previously, high catalog-level retry counts (for example, `24 × 5s = 120s`) were inherited by probes, pinning the probe thread across multiple poll intervals and triggering repeated `TimeoutException("previous probe still running")` failures that tripped the circuit breaker.
 - **Startup failure logging in `HmsProxyApplication.main`**: unhandled `Exception` and `Error` failures during configuration loading and proxy startup (as well as modular-JDK Kerberos hints) are now logged via `LOG.error(...)` to the main log before rethrowing, instead of only being written to `stderr`.
 - **Merge-with-default catalog priority and isolation in `CatalogRouter` and `GetAllDatabasesHandler`**:
   - Replaced the flat `dynamicMergedDatabases` map with per-catalog database sets (`mergedCatalogDatabases`), resolving unprefixed databases strictly in declared `catalogs=` priority order. Previously, `get_all_databases` / `get_databases` (`SHOW DATABASES`) overwrote shared database names from higher-priority merged catalogs with the last catalog in the list.

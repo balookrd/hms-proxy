@@ -38,6 +38,12 @@ public final class CatalogBackend implements AutoCloseable {
   private static final Logger LOG = LoggerFactory.getLogger(CatalogBackend.class);
   private static final String SOCKET_TIMEOUT_KEY = "hive.metastore.client.socket.timeout";
   private static final String METASTORE_SOCKET_TIMEOUT_KEY = "metastore.client.socket.timeout";
+  private static final String CONNECT_RETRIES_KEY = "hive.metastore.connect.retries";
+  private static final String METASTORE_CONNECT_RETRIES_KEY = "metastore.connect.retries";
+  private static final String FAILURE_RETRIES_KEY = "hive.metastore.failure.retries";
+  private static final String METASTORE_FAILURE_RETRIES_KEY = "metastore.failure.retries";
+  private static final String CONNECT_RETRY_DELAY_KEY = "hive.metastore.client.connect.retry.delay";
+  private static final String METASTORE_CONNECT_RETRY_DELAY_KEY = "metastore.client.connect.retry.delay";
   private static final String SASL_ENABLED_KEY = "hive.metastore.sasl.enabled";
   private static final String METASTORE_SASL_ENABLED_KEY = "metastore.thrift.sasl.enabled";
   private static final long SOCKET_TIMEOUT_MIN_HYSTERESIS_MS = 2_000L;
@@ -264,13 +270,26 @@ public final class CatalogBackend implements AutoCloseable {
   }
 
   public void probeConnectivity(long timeoutMs) throws Throwable {
-    HiveConf probeConf = new HiveConf(this.hiveConf);
-    String formatted = TimeoutValueParser.formatDurationMs(timeoutMs);
-    probeConf.set(SOCKET_TIMEOUT_KEY, formatted);
-    probeConf.set(METASTORE_SOCKET_TIMEOUT_KEY, formatted);
+    HiveConf probeConf = buildProbeConf(this.hiveConf, timeoutMs);
     try (BackendInvocationSession session = runtime.openEphemeralSession(probeConf, adapter.runtimeProfile())) {
       session.invokeByName("getStatus", new Class<?>[0], new Object[0]);
     }
+  }
+
+  static HiveConf buildProbeConf(HiveConf baseConf, long timeoutMs) {
+    HiveConf probeConf = new HiveConf(baseConf);
+    String formatted = TimeoutValueParser.formatDurationMs(timeoutMs);
+    probeConf.set(SOCKET_TIMEOUT_KEY, formatted);
+    probeConf.set(METASTORE_SOCKET_TIMEOUT_KEY, formatted);
+    // Keep health probes single-attempt so high client connect/failure retry counts on a catalog
+    // cannot pin the probe thread across multiple poll intervals and trip the circuit breaker.
+    probeConf.set(CONNECT_RETRIES_KEY, "1");
+    probeConf.set(METASTORE_CONNECT_RETRIES_KEY, "1");
+    probeConf.set(FAILURE_RETRIES_KEY, "0");
+    probeConf.set(METASTORE_FAILURE_RETRIES_KEY, "0");
+    probeConf.set(CONNECT_RETRY_DELAY_KEY, "1s");
+    probeConf.set(METASTORE_CONNECT_RETRY_DELAY_KEY, "1s");
+    return probeConf;
   }
 
   public AdaptiveTimeoutResult ensureClientSocketTimeout(long timeoutMs, long cooldownMs)

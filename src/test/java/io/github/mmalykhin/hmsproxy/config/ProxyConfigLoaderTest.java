@@ -2704,4 +2704,48 @@ public class ProxyConfigLoaderTest {
       Files.deleteIfExists(file);
     }
   }
+
+  @Test
+  public void loadsPerCatalogCircuitBreakerOverridesAndValidatesBoolean() throws Exception {
+    Path file = Files.createTempFile("hms-proxy-cb-override", ".properties");
+    try {
+      Files.writeString(file, String.join("\n",
+          "synthetic-read-lock.store.mode=IN_MEMORY",
+          "catalogs=hdp,janus,titanium",
+          "routing.default-catalog=hdp",
+          "routing.circuit-breaker.enabled=true",
+          "catalog.hdp.circuit-breaker.enabled=false",
+          "catalog.hdp.conf.hive.metastore.uris=thrift://hms-hdp:9083",
+          "catalog.janus.circuit-breaker.enabled=true",
+          "catalog.janus.conf.hive.metastore.uris=thrift://hms-janus:9083",
+          "catalog.titanium.conf.hive.metastore.uris=thrift://hms-titanium:9083",
+          "catalog.hdp.ranger.enabled=true",
+          "catalog.hdp.ranger.policy.rest.url=http://ranger:6080",
+          "catalog.hdp.ranger.service-name=hive_hdp",
+          "catalog.hdp.ranger.service-type=hive"
+      ));
+      ProxyConfig config = ProxyConfigLoader.load(file);
+      Assert.assertEquals(Boolean.FALSE, config.catalogs().get("hdp").circuitBreakerEnabled());
+      Assert.assertFalse(config.catalogs().get("hdp").isCircuitBreakerEnabled(true));
+      Assert.assertEquals(Boolean.TRUE, config.catalogs().get("janus").circuitBreakerEnabled());
+      Assert.assertTrue(config.catalogs().get("janus").isCircuitBreakerEnabled(false));
+      Assert.assertNull(config.catalogs().get("titanium").circuitBreakerEnabled());
+      Assert.assertTrue(config.catalogs().get("titanium").isCircuitBreakerEnabled(true));
+      Assert.assertFalse(config.catalogs().get("titanium").isCircuitBreakerEnabled(false));
+
+      Files.writeString(file, String.join("\n",
+          "synthetic-read-lock.store.mode=IN_MEMORY",
+          "catalogs=hdp",
+          "catalog.hdp.circuit-breaker.enabled=yes",
+          "catalog.hdp.conf.hive.metastore.uris=thrift://hms-hdp:9083"
+      ));
+      IllegalArgumentException error = Assert.assertThrows(
+          IllegalArgumentException.class,
+          () -> ProxyConfigLoader.load(file));
+      Assert.assertTrue(error.getMessage(),
+          error.getMessage().contains("catalog.hdp.circuit-breaker.enabled"));
+    } finally {
+      Files.deleteIfExists(file);
+    }
+  }
 }

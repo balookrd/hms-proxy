@@ -196,6 +196,9 @@ public final class ProxyConfigLogger {
         sb.append("      Fallback Catalog: ").append(cat.fallbackCatalog())
             .append(" (onOutage=").append(cat.fallbackOnOutage()).append(")\n");
       }
+      if (cat.circuitBreakerEnabled() != null) {
+        sb.append("      Circuit Breaker Override: enabled=").append(cat.circuitBreakerEnabled()).append("\n");
+      }
       if (!cat.hiveConf().isEmpty()) {
         sb.append("      Hive Conf (").append(cat.hiveConf().size()).append(" properties):\n");
         Map<String, String> sortedConf = new TreeMap<>(cat.hiveConf());

@@ -35,7 +35,8 @@ public record CatalogConfig(
     String fallbackCatalog,
     boolean fallbackOnOutage,
     boolean mergeWithDefault,
-    long sessionValidateAfterIdleMs
+    long sessionValidateAfterIdleMs,
+    Boolean circuitBreakerEnabled
 ) {
   public static final CatalogAccessMode DEFAULT_ACCESS_MODE = CatalogAccessMode.READ_WRITE;
   public static final CatalogExposureMode DEFAULT_EXPOSE_MODE = CatalogExposureMode.ALLOW_ALL;
@@ -89,7 +90,70 @@ public record CatalogConfig(
     hiveConf = Map.copyOf(hiveConf);
   }
 
-  /** Every field except {@code sessionValidateAfterIdleMs}, which takes its default. */
+  /** Every field except {@code circuitBreakerEnabled}, which inherits the global setting. */
+  public CatalogConfig(
+      String name,
+      String description,
+      String locationUri,
+      boolean impersonationEnabled,
+      CatalogAccessMode accessMode,
+      List<String> writeDbWhitelist,
+      CatalogExposureMode exposeMode,
+      List<String> exposeDbPatterns,
+      Map<String, List<String>> exposeTablePatterns,
+      List<String> unprefixedDatabases,
+      MetastoreRuntimeProfile runtimeProfile,
+      String backendStandaloneMetastoreJar,
+      Map<String, String> hiveConf,
+      long latencyBudgetMs,
+      int maxImpersonationClients,
+      long impersonationClientIdleTtlMs,
+      int sharedSessionPoolSize,
+      int impersonationPoolMaxSize,
+      long impersonationSessionIdleTtlMs,
+      io.github.mmalykhin.hmsproxy.config.security.CatalogRangerConfig ranger,
+      CatalogStartupMode startupMode,
+      boolean requiredForReadiness,
+      int maxConcurrentCalls,
+      long concurrencyTimeoutMs,
+      String fallbackCatalog,
+      boolean fallbackOnOutage,
+      boolean mergeWithDefault,
+      long sessionValidateAfterIdleMs
+  ) {
+    this(
+        name,
+        description,
+        locationUri,
+        impersonationEnabled,
+        accessMode,
+        writeDbWhitelist,
+        exposeMode,
+        exposeDbPatterns,
+        exposeTablePatterns,
+        unprefixedDatabases,
+        runtimeProfile,
+        backendStandaloneMetastoreJar,
+        hiveConf,
+        latencyBudgetMs,
+        maxImpersonationClients,
+        impersonationClientIdleTtlMs,
+        sharedSessionPoolSize,
+        impersonationPoolMaxSize,
+        impersonationSessionIdleTtlMs,
+        ranger,
+        startupMode,
+        requiredForReadiness,
+        maxConcurrentCalls,
+        concurrencyTimeoutMs,
+        fallbackCatalog,
+        fallbackOnOutage,
+        mergeWithDefault,
+        sessionValidateAfterIdleMs,
+        null);
+  }
+
+  /** Every field except {@code sessionValidateAfterIdleMs} and {@code circuitBreakerEnabled}, which take defaults. */
   public CatalogConfig(
       String name,
       String description,
@@ -147,7 +211,46 @@ public record CatalogConfig(
         fallbackCatalog,
         fallbackOnOutage,
         mergeWithDefault,
-        DEFAULT_SESSION_VALIDATE_AFTER_IDLE_MS);
+        DEFAULT_SESSION_VALIDATE_AFTER_IDLE_MS,
+        null);
+  }
+
+  public boolean isCircuitBreakerEnabled(boolean globalDefault) {
+    return circuitBreakerEnabled != null ? circuitBreakerEnabled : globalDefault;
+  }
+
+  /** A copy with an explicit per-catalog circuit-breaker override; {@code null} inherits the global setting. */
+  public CatalogConfig withCircuitBreakerEnabled(Boolean enabled) {
+    return new CatalogConfig(
+        name,
+        description,
+        locationUri,
+        impersonationEnabled,
+        accessMode,
+        writeDbWhitelist,
+        exposeMode,
+        exposeDbPatterns,
+        exposeTablePatterns,
+        unprefixedDatabases,
+        runtimeProfile,
+        backendStandaloneMetastoreJar,
+        hiveConf,
+        latencyBudgetMs,
+        maxImpersonationClients,
+        impersonationClientIdleTtlMs,
+        sharedSessionPoolSize,
+        impersonationPoolMaxSize,
+        impersonationSessionIdleTtlMs,
+        ranger,
+        startupMode,
+        requiredForReadiness,
+        maxConcurrentCalls,
+        concurrencyTimeoutMs,
+        fallbackCatalog,
+        fallbackOnOutage,
+        mergeWithDefault,
+        sessionValidateAfterIdleMs,
+        enabled);
   }
 
   /** A copy with another pre-write liveness probe threshold; 0 turns the probe off. */
@@ -180,7 +283,8 @@ public record CatalogConfig(
         fallbackCatalog,
         fallbackOnOutage,
         mergeWithDefault,
-        validateAfterIdleMs);
+        validateAfterIdleMs,
+        circuitBreakerEnabled);
   }
 
   public CatalogConfig(

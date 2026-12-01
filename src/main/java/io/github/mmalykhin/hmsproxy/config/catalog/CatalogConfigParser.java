@@ -190,6 +190,7 @@ public final class CatalogConfigParser {
     boolean mergeWithDefault = reader.getBoolean(
         prefix + "merge-with-default",
         CatalogConfig.DEFAULT_MERGE_WITH_DEFAULT);
+    Boolean circuitBreakerEnabled = reader.getOptionalBoolean(prefix + "circuit-breaker.enabled");
 
     return new CatalogConfig(
         catalogName,
@@ -219,7 +220,8 @@ public final class CatalogConfigParser {
         fallbackCatalog,
         fallbackOnOutage,
         mergeWithDefault,
-        sessionValidateAfterIdleMs);
+        sessionValidateAfterIdleMs,
+        circuitBreakerEnabled);
   }
 
   private static Map<String, List<String>> parseExposeTablePatterns(PropertyReader reader, String prefix) {

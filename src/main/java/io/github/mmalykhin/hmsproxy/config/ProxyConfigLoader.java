@@ -98,7 +98,8 @@ public final class ProxyConfigLoader {
             orig.fallbackCatalog(),
             orig.fallbackOnOutage(),
             orig.mergeWithDefault(),
-            orig.sessionValidateAfterIdleMs()
+            orig.sessionValidateAfterIdleMs(),
+            orig.circuitBreakerEnabled()
         ));
       }
       catalogs = enrichedCatalogs;
@@ -507,6 +508,7 @@ public final class ProxyConfigLoader {
       "concurrency-timeout-ms",
       "fallback-catalog",
       "fallback-on-outage",
+      "circuit-breaker.enabled",
       "ranger.enabled",
       "ranger.policy.rest.url",
       "ranger.policy-rest-url",

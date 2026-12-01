@@ -82,16 +82,21 @@ public final class PropertyReader {
    * {@code false}, silently flipping security- and routing-relevant switches.
    */
   public boolean getBoolean(String key, boolean defaultValue) {
+    Boolean parsed = getOptionalBoolean(key);
+    return parsed != null ? parsed : defaultValue;
+  }
+
+  public Boolean getOptionalBoolean(String key) {
     markConsumed(key);
     String value = trimToNull(properties.getProperty(key));
     if (value == null) {
-      return defaultValue;
+      return null;
     }
     if (value.equalsIgnoreCase("true")) {
-      return true;
+      return Boolean.TRUE;
     }
     if (value.equalsIgnoreCase("false")) {
-      return false;
+      return Boolean.FALSE;
     }
     throw new IllegalArgumentException(
         "Invalid boolean value for property " + key + ": " + value + ". Expected one of: true, false");

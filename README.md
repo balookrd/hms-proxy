@@ -1820,6 +1820,8 @@ routing.adaptive-timeout.reconnect-cooldown-ms=30000
 routing.circuit-breaker.enabled=true
 routing.circuit-breaker.failure-threshold=3
 routing.circuit-breaker.open-state-ms=30000
+# Per-catalog переопределение (по умолчанию наследует routing.circuit-breaker.enabled):
+# catalog.hdp.circuit-breaker.enabled=false
 routing.hedged-read.enabled=true
 routing.hedged-read.max-parallelism=8
 routing.database-list-cache.ttl-ms=5000
