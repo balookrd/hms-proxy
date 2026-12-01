@@ -14,7 +14,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <curator.version>2.12.0</curator.version>
     <hive.version>3.1.3</hive.version>
-    <hadoop.mapreduce.version>2.6.5</hadoop.mapreduce.version>
+    <hadoop.version>3.1.3</hadoop.version>
     <iceberg.version>1.9.2</iceberg.version>
     <ranger.version>2.5.0</ranger.version>
     <jersey.version>1.19.4</jersey.version>
@@ -64,9 +64,9 @@
         <artifactId>curator-recipes</artifactId>
         <version>${curator.version}</version>
       </dependency>
-      <!-- Iceberg 1.9.2 is compiled against Jackson 2.18; Hive 3.1.3 drags databind 2.12.
-           Without this pin the tree resolves core 2.18.3 next to databind 2.12.0 and
-           TableMetadataParser - the path that reads metadata.json - breaks. -->
+      <!-- Iceberg 1.9.2 is compiled against Jackson 2.18; Hive 3.1.3 drags databind 2.12 and
+           hadoop-hdfs-client 3.1.3 drags annotations 2.7.8. Pin all three core Jackson artifacts
+           to 2.18.3 so TableMetadataParser and REST serialization never mix incompatible versions. -->
       <dependency>
         <groupId>com.fasterxml.jackson.core</groupId>
         <artifactId>jackson-core</artifactId>
@@ -77,11 +77,38 @@
         <artifactId>jackson-databind</artifactId>
         <version>2.18.3</version>
       </dependency>
+      <dependency>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <artifactId>jackson-annotations</artifactId>
+        <version>2.18.3</version>
+      </dependency>
+      <!-- Keep Ranger 2.5.0's commons-configuration2 2.8.0 from being downgraded to 2.1.1 by
+           hadoop-common 3.1.3 (declared earlier in the POM). -->
+      <dependency>
+        <groupId>org.apache.commons</groupId>
+        <artifactId>commons-configuration2</artifactId>
+        <version>2.8.0</version>
+      </dependency>
+      <!-- Hadoop 3.1.3 is compiled against Guava 27.0-jre (Configuration.set calls
+           Preconditions.checkArgument(boolean, String, Object), which does not exist in
+           Hive 3.1.3's transitive Guava 19.0). -->
+      <dependency>
+        <groupId>com.google.guava</groupId>
+        <artifactId>guava</artifactId>
+        <version>27.0-jre</version>
+      </dependency>
+      <!-- Keep ZooKeeper on 3.4.8 (matching Curator 2.12.0): Hadoop 3.1.3 pulls 3.4.13 which
+           hits ZOOKEEPER-3188 (UnresolvedAddressException in StaticHostProvider on JDK 17). -->
+      <dependency>
+        <groupId>org.apache.zookeeper</groupId>
+        <artifactId>zookeeper</artifactId>
+        <version>3.4.8</version>
+      </dependency>
       <!-- Same shape as the Jackson pin above, for the other library Iceberg 1.9.2 needs a
            newer version of: it reads manifests through Avro (the DELETE ?purgeRequested=true
            path) using post-1.8 APIs - LogicalTypes, Conversion. hadoop-mapreduce-client-core
-           2.6.5 (avro 1.7.4) and iceberg-core (avro 1.12.0) sit at the same depth of the tree,
-           so Maven picks 1.7.4 by declaration order and every manifest read dies with
+           3.1.3 (avro 1.7.7) and iceberg-core (avro 1.12.0) sit at the same depth of the tree,
+           so Maven picks 1.7.7 by declaration order and every manifest read dies with
            NoClassDefFoundError. Pin the version Iceberg is compiled against: nothing else here
            calls the Avro API - only hadoop-common (io.serializer.avro, AvroFSInput, the
            hadoop fs -text viewer, and the @Stringable/@Nullable annotations on
@@ -93,6 +120,79 @@
         <groupId>org.apache.avro</groupId>
         <artifactId>avro</artifactId>
         <version>1.12.0</version>
+      </dependency>
+      <!-- Keep all Hadoop 3.1.3 runtime artifacts converged on a single version so hadoop-common,
+           hadoop-hdfs-client, hadoop-mapreduce-client-core and transitive YARN artifacts never
+           drift across releases. -->
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-common</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-auth</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-annotations</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-hdfs</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-hdfs-client</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-mapreduce-client-core</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-api</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-common</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-client</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-registry</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-server-common</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-server-resourcemanager</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-server-applicationhistoryservice</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-server-web-proxy</artifactId>
+        <version>${hadoop.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>
@@ -135,14 +235,10 @@
           <groupId>org.apache.logging.log4j</groupId>
           <artifactId>log4j-1.2-api</artifactId>
         </exclusion>
-        <!-- orc-core (pulled in transitively by hive-standalone-metastore) drags
-             hadoop-hdfs 2.2.0, while hadoop-common resolves to 2.6.0 elsewhere in
-             this tree. hadoop-hdfs 2.2.0's DFSOutputStream calls the Hadoop-2.2-era
-             FSOutputSummer(Checksum,int,int) constructor, which hadoop-common 2.6.0
-             no longer has (it only kept FSOutputSummer(DataChecksum)) - so any HDFS
-             write from this JVM fails with NoSuchMethodError. Exclude the stale
-             transitive version and pin hadoop-hdfs explicitly below at 2.6.0 to
-             match hadoop-common. -->
+        <!-- orc-core (pulled in transitively by hive-standalone-metastore) drags stale
+             hadoop-hdfs 2.2.0, which conflicts with hadoop-common 3.1.3 at runtime
+             (NoSuchMethodError on DFSOutputStream/FSOutputSummer). Exclude it here and
+             depend on hadoop-common + hadoop-hdfs-client 3.1.3 explicitly below. -->
         <exclusion>
           <groupId>org.apache.hadoop</groupId>
           <artifactId>hadoop-hdfs</artifactId>
@@ -163,8 +259,8 @@
     </dependency>
     <dependency>
       <groupId>org.apache.hadoop</groupId>
-      <artifactId>hadoop-hdfs</artifactId>
-      <version>2.6.0</version>
+      <artifactId>hadoop-common</artifactId>
+      <version>${hadoop.version}</version>
       <exclusions>
         <exclusion>
           <groupId>jdk.tools</groupId>
@@ -179,16 +275,9 @@
           <artifactId>log4j</artifactId>
         </exclusion>
         <exclusion>
-          <groupId>com.sun.jersey</groupId>
+          <groupId>org.apache.logging.log4j</groupId>
           <artifactId>*</artifactId>
         </exclusion>
-        <!-- xerces:xercesImpl is pulled in only for hadoop-hdfs's offline image/edits viewer,
-             never for the DFSClient runtime path this proxy uses. xercesImpl ships
-             META-INF/services/javax.xml.parsers.* entries, which in a shaded fat jar make this
-             2007-vintage parser (with known CVEs) the JVM-wide JAXP provider for every
-             DocumentBuilderFactory/SAXParserFactory lookup in the process, including Hadoop
-             Configuration and hive-site parsing - silently displacing the JDK's own parser.
-             Exclude it and its xml-apis dependency. -->
         <exclusion>
           <groupId>xerces</groupId>
           <artifactId>xercesImpl</artifactId>
@@ -198,12 +287,49 @@
           <artifactId>xml-apis</artifactId>
         </exclusion>
         <exclusion>
-          <groupId>org.mortbay.jetty</groupId>
+          <groupId>org.eclipse.jetty</groupId>
           <artifactId>*</artifactId>
         </exclusion>
         <exclusion>
-          <groupId>tomcat</groupId>
-          <artifactId>jasper-runtime</artifactId>
+          <groupId>javax.servlet</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>javax.servlet.jsp</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>com.sun.jersey</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.hadoop</groupId>
+      <artifactId>hadoop-hdfs-client</artifactId>
+      <version>${hadoop.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>jdk.tools</groupId>
+          <artifactId>jdk.tools</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>org.slf4j</groupId>
+          <artifactId>slf4j-log4j12</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>log4j</groupId>
+          <artifactId>log4j</artifactId>
+        </exclusion>
+        <!-- Exclude xercesImpl/xml-apis if ever pulled transitively so no legacy JAXP provider
+             can displace the JDK XML parser inside the shaded fat jar. -->
+        <exclusion>
+          <groupId>xerces</groupId>
+          <artifactId>xercesImpl</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>xml-apis</groupId>
+          <artifactId>xml-apis</artifactId>
         </exclusion>
       </exclusions>
     </dependency>
@@ -257,7 +383,7 @@
     <dependency>
       <groupId>org.apache.hadoop</groupId>
       <artifactId>hadoop-mapreduce-client-core</artifactId>
-      <version>${hadoop.mapreduce.version}</version>
+      <version>${hadoop.version}</version>
       <exclusions>
         <exclusion>
           <groupId>jdk.tools</groupId>
@@ -298,6 +424,22 @@
         <exclusion>
           <groupId>com.sun.jersey.contribs</groupId>
           <artifactId>*</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>org.eclipse.jetty</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>com.fasterxml.jackson.module</groupId>
+          <artifactId>jackson-module-jaxb-annotations</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>xerces</groupId>
+          <artifactId>xercesImpl</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>xml-apis</groupId>
+          <artifactId>xml-apis</artifactId>
         </exclusion>
       </exclusions>
     </dependency>
