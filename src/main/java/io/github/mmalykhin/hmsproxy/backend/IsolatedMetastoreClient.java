@@ -3,6 +3,7 @@ package io.github.mmalykhin.hmsproxy.backend;
 import io.github.mmalykhin.hmsproxy.config.ProxyConfig;
 import io.github.mmalykhin.hmsproxy.config.server.MetastoreRuntimeProfile;
 import io.github.mmalykhin.hmsproxy.observability.BackendKerberosLoginTracker;
+import io.github.mmalykhin.hmsproxy.security.KerberosTicketRefresh;
 import io.github.mmalykhin.hmsproxy.security.LoginSubjects;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -290,7 +291,12 @@ public final class IsolatedMetastoreClient implements AutoCloseable {
           try {
             Method checkAndRelogin = childUgiClass.getMethod("checkTGTAndReloginFromKeytab");
             checkAndRelogin.invoke(existing);
-            return existing;
+            if (!KerberosTicketRefresh.needsRelogin(LoginSubjects.of(existing))) {
+              return existing;
+            }
+            LOG.info("Kerberos TGT for isolated runtime principal '{}' is expiring or expired after "
+                + "checkTGTAndReloginFromKeytab; forcing fresh keytab login", principal);
+            cache.remove(cacheKey, existing);
           } catch (Exception refreshFailure) {
             cache.remove(cacheKey, existing);
           }

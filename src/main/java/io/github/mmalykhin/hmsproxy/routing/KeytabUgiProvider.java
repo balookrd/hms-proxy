@@ -1,8 +1,12 @@
 package io.github.mmalykhin.hmsproxy.routing;
 
+import io.github.mmalykhin.hmsproxy.security.KerberosTicketRefresh;
+import io.github.mmalykhin.hmsproxy.security.LoginSubjects;
 import java.io.IOException;
 import java.util.Objects;
 import org.apache.hadoop.security.UserGroupInformation;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Keeps a single keytab login for the outbound service principal alive instead of running a fresh
@@ -12,6 +16,8 @@ import org.apache.hadoop.security.UserGroupInformation;
  * under the same service principal, never under the calling client's identity.
  */
 final class KeytabUgiProvider {
+  private static final Logger LOG = LoggerFactory.getLogger(KeytabUgiProvider.class);
+
   @FunctionalInterface
   interface KeytabLogin {
     UserGroupInformation login(String principal, String keytab) throws IOException;
@@ -57,6 +63,11 @@ final class KeytabUgiProvider {
       cachedPrincipal = null;
       cachedKeytab = null;
       throw e;
+    }
+    if (KerberosTicketRefresh.needsRelogin(LoginSubjects.of(cachedUgi))) {
+      LOG.info("Kerberos TGT for keytab principal '{}' is expiring or expired after "
+          + "checkTGTAndReloginFromKeytab; forcing fresh keytab login", principal);
+      cachedUgi = login.login(principal, keytab);
     }
     return cachedUgi;
   }

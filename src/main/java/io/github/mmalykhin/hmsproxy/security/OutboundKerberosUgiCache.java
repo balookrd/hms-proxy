@@ -6,6 +6,8 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import org.apache.hadoop.security.UserGroupInformation;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Process-wide cache of keytab-backed outbound {@link UserGroupInformation} instances keyed by
@@ -14,6 +16,7 @@ import org.apache.hadoop.security.UserGroupInformation;
  * login on every new backend connection or REST filesystem operation.
  */
 public final class OutboundKerberosUgiCache {
+  private static final Logger LOG = LoggerFactory.getLogger(OutboundKerberosUgiCache.class);
   @FunctionalInterface
   public interface KeytabLogin {
     UserGroupInformation login(String principal, String keytab) throws IOException;
@@ -51,7 +54,12 @@ public final class OutboundKerberosUgiCache {
         if (cache.get(key) == existing) {
           try {
             refresh.refresh(existing);
-            return existing;
+            if (!KerberosTicketRefresh.needsRelogin(LoginSubjects.of(existing))) {
+              return existing;
+            }
+            LOG.info("Kerberos TGT for outbound principal '{}' is expiring or expired after "
+                + "checkTGTAndReloginFromKeytab; forcing fresh keytab login", principal);
+            cache.remove(key, existing);
           } catch (IOException refreshFailure) {
             cache.remove(key, existing);
           }
