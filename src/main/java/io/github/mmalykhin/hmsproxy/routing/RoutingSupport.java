@@ -19,6 +19,7 @@ import org.apache.thrift.TException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.mmalykhin.hmsproxy.security.ClientRequestContext;
 import io.github.mmalykhin.hmsproxy.security.ImpersonationContext;
 import io.github.mmalykhin.hmsproxy.security.ranger.MetadataAuthorizer;
 import io.github.mmalykhin.hmsproxy.security.ranger.NoOpMetadataAuthorizer;
@@ -29,6 +30,7 @@ import io.github.mmalykhin.hmsproxy.security.ranger.NoOpMetadataAuthorizer;
  */
 final class RoutingSupport {
   private static final Logger LOG = LoggerFactory.getLogger(RoutingSupport.class);
+  private static final int MAX_LOGGED_GROUPS = 20;
 
   volatile ProxyConfig config;
   final CatalogRouter router;
@@ -417,6 +419,7 @@ final class RoutingSupport {
     if (!isServicePrincipalBypass()) {
       ImpersonationContext impersonation = resolveImpersonationOrThrowMeta(methodName);
       if (!metadataAuthorizer.isDatabaseAllowed(namespace.catalogName(), namespace.backendDbName(), impersonation)) {
+        logRangerAccessDenied(methodName, "database", namespace.catalogName(), namespace.backendDbName(), null, impersonation);
         recordFilteredObject(methodName, namespace.catalogName(), "database");
         if (maskUnauthorizedAsNotFound(namespace.catalogName())) {
           throw new NoSuchObjectException(
@@ -451,6 +454,7 @@ final class RoutingSupport {
     if (!isServicePrincipalBypass()) {
       ImpersonationContext impersonation = resolveImpersonationOrThrow(method);
       if (!metadataAuthorizer.isDatabaseAllowed(namespace.catalogName(), namespace.backendDbName(), impersonation)) {
+        logRangerAccessDenied(methodName, "database", namespace.catalogName(), namespace.backendDbName(), null, impersonation);
         recordFilteredObject(methodName, namespace.catalogName(), "database");
         if (maskUnauthorizedAsNotFound(namespace.catalogName())) {
           throwAppropriateException(method,
@@ -489,6 +493,7 @@ final class RoutingSupport {
     if (!isServicePrincipalBypass()) {
       ImpersonationContext impersonation = resolveImpersonationOrThrowMeta(methodName);
       if (!metadataAuthorizer.isTableAllowed(namespace.catalogName(), namespace.backendDbName(), tableName, impersonation)) {
+        logRangerAccessDenied(methodName, "table", namespace.catalogName(), namespace.backendDbName(), tableName, impersonation);
         recordFilteredObject(methodName, namespace.catalogName(), "table");
         if (maskUnauthorizedAsNotFound(namespace.catalogName())) {
           throw new NoSuchObjectException(
@@ -527,6 +532,7 @@ final class RoutingSupport {
     if (!isServicePrincipalBypass()) {
       ImpersonationContext impersonation = resolveImpersonationOrThrow(method);
       if (!metadataAuthorizer.isTableAllowed(namespace.catalogName(), namespace.backendDbName(), tableName, impersonation)) {
+        logRangerAccessDenied(methodName, "table", namespace.catalogName(), namespace.backendDbName(), tableName, impersonation);
         recordFilteredObject(methodName, namespace.catalogName(), "table");
         if (maskUnauthorizedAsNotFound(namespace.catalogName())) {
           throwAppropriateException(method,
@@ -545,6 +551,44 @@ final class RoutingSupport {
     throwAppropriateException(method,
         "Table '" + namespace.externalDbName() + "." + tableName + "' is not exposed by proxy catalog '"
             + namespace.catalogName() + "'");
+  }
+
+  private static void logRangerAccessDenied(
+      String methodName,
+      String objectType,
+      String catalogName,
+      String backendDbName,
+      String tableName,
+      ImpersonationContext impersonation
+  ) {
+    String user = impersonation != null && impersonation.userName() != null ? impersonation.userName() : "<none>";
+    List<String> groups = impersonation != null && impersonation.groupNames() != null
+        ? impersonation.groupNames()
+        : List.of();
+    String authMechanism = ClientRequestContext.authMechanism().orElse("-");
+    String remoteAddress = ClientRequestContext.remoteAddress().orElse("-");
+    if (tableName != null) {
+      LOG.warn("Ranger denied {} access during {} for catalog='{}' db='{}' table='{}' user='{}' "
+              + "groupsCount={} groups={} authMechanism='{}' remoteAddress='{}'",
+          objectType, methodName, catalogName, backendDbName, tableName, user,
+          groups.size(), formatGroupsPreview(groups), authMechanism, remoteAddress);
+    } else {
+      LOG.warn("Ranger denied {} access during {} for catalog='{}' db='{}' user='{}' "
+              + "groupsCount={} groups={} authMechanism='{}' remoteAddress='{}'",
+          objectType, methodName, catalogName, backendDbName, user,
+          groups.size(), formatGroupsPreview(groups), authMechanism, remoteAddress);
+    }
+  }
+
+  static String formatGroupsPreview(List<String> groups) {
+    if (groups == null || groups.isEmpty()) {
+      return "[]";
+    }
+    if (groups.size() <= MAX_LOGGED_GROUPS) {
+      return groups.toString();
+    }
+    int omitted = groups.size() - MAX_LOGGED_GROUPS;
+    return groups.subList(0, MAX_LOGGED_GROUPS) + " (+" + omitted + " more)";
   }
 
   private static void throwAppropriateException(Method method, String message) throws TException {

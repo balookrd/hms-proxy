@@ -8,6 +8,13 @@ For a Russian version, see [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Prevented empty directory responses from poisoning `GroupDiskCache` (`UserGroupResolver`)**: when AD/LDAP group mapping returns an empty group list without throwing an exception, `UserGroupResolver` no longer overwrites previously cached groups with `[]` for the full `entry-ttl-seconds` window; instead it serves non-empty stale cached groups (or returns `[]` without persisting to disk so subsequent requests retry the directory lookup). Pre-existing empty entries in `GroupDiskCache` are also bypassed and repaired.
+- **Improved Ranger `ConcurrentModificationException` retry backoff and denial diagnostics (`RangerMetadataAuthorizer`, `RoutingSupport`)**:
+  - Replaced bare `Thread.yield()` in `RangerMetadataAuthorizer.evaluateAccessWithRetry` with a short backoff (`5 ms` / `10 ms`) so background `PolicyRefresher` swaps can finish cleanly.
+  - Added `WARN` logging on direct Ranger denials in `RoutingSupport.validateExposedDatabaseAccess` / `validateExposedTableAccess` including RPC method, catalog, database/table, resolved user, group count and preview (up to 20 groups), `authMechanism`, and `remoteAddress`.
+
 ## [v26.12.0] - 2026-12-01
 
 ### Added / Improved

@@ -86,7 +86,7 @@ public final class UserGroupResolver implements AutoCloseable {
     // 2. Persistent disk cache lookup (0 ms on cold start)
     if (diskCache != null && diskCache.isEnabled()) {
       Optional<List<String>> cached = diskCache.get(userName);
-      if (cached.isPresent()) {
+      if (cached.isPresent() && !cached.get().isEmpty()) {
         return cached.get();
       }
     }
@@ -120,7 +120,20 @@ public final class UserGroupResolver implements AutoCloseable {
   private List<String> lookupAndCache(String userName) {
     try {
       List<String> rawGroups = groupLookup.lookup(userName);
-      List<String> groups = rawGroups != null && !rawGroups.isEmpty() ? List.copyOf(rawGroups) : List.of();
+      if (rawGroups == null || rawGroups.isEmpty()) {
+        List<String> stale = staleOrEmpty(userName);
+        if (!stale.isEmpty()) {
+          LOG.warn("Directory mapping service returned no groups for authenticated user '{}'; "
+                  + "serving {} stale cached group(s) without overwriting disk cache",
+              userName, stale.size());
+          return stale;
+        }
+        LOG.warn("Directory mapping service returned no groups for authenticated user '{}' "
+                + "and no stale cached groups are available; not caching empty result",
+            userName);
+        return List.of();
+      }
+      List<String> groups = List.copyOf(rawGroups);
       if (diskCache != null && diskCache.isEnabled()) {
         diskCache.put(userName, groups);
       }
@@ -135,7 +148,7 @@ public final class UserGroupResolver implements AutoCloseable {
   private List<String> staleOrEmpty(String userName) {
     if (diskCache != null && diskCache.isEnabled()) {
       Optional<List<String>> stale = diskCache.getStale(userName);
-      if (stale.isPresent()) {
+      if (stale.isPresent() && !stale.get().isEmpty()) {
         LOG.info("Serving stale cached groups for user '{}' due to directory lookup failure: {}",
             userName, stale.get());
         return stale.get();

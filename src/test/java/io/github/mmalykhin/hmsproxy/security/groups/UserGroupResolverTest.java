@@ -112,6 +112,59 @@ public class UserGroupResolverTest {
   }
 
   @Test
+  public void emptyLookupResultServesStaleCacheWithoutPoisoningDiskCache() throws Exception {
+    File cacheFile = temp.newFile("empty-lookup-stale-groups.json");
+    AtomicLong clock = new AtomicLong(100_000L);
+    GroupDiskCacheConfig config = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 60L, 0L, true);
+    try (GroupDiskCache diskCache = new GroupDiskCache(config, new PrometheusMetrics(), clock::get);
+         UserGroupResolver resolver = new UserGroupResolver(diskCache, userName -> List.of())) {
+      diskCache.put("alice", List.of("sales", "finance"));
+      clock.addAndGet(61_000L);
+      Assert.assertEquals(Optional.empty(), diskCache.get("alice"));
+
+      List<String> resolved = resolver.resolveGroups("alice");
+
+      Assert.assertEquals(List.of("sales", "finance"), resolved);
+      Assert.assertEquals(Optional.of(List.of("sales", "finance")), diskCache.getStale("alice"));
+      Assert.assertEquals(Optional.empty(), diskCache.get("alice"));
+    }
+  }
+
+  @Test
+  public void emptyLookupResultForUnknownUserIsNotCachedInDiskCache() throws Exception {
+    File cacheFile = temp.newFile("empty-lookup-uncached-groups.json");
+    GroupDiskCacheConfig config = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 3600L, 0L, true);
+    AtomicInteger calls = new AtomicInteger();
+    try (GroupDiskCache diskCache = new GroupDiskCache(config, new PrometheusMetrics());
+         UserGroupResolver resolver = new UserGroupResolver(diskCache, userName ->
+             calls.incrementAndGet() == 1 ? List.of() : List.of("analytics"))) {
+      Assert.assertEquals(List.of(), resolver.resolveGroups("bob"));
+      Assert.assertEquals(Optional.empty(), diskCache.get("bob"));
+      Assert.assertEquals(Optional.empty(), diskCache.getStale("bob"));
+
+      Assert.assertEquals(List.of("analytics"), resolver.resolveGroups("bob"));
+      Assert.assertEquals(2, calls.get());
+      Assert.assertEquals(Optional.of(List.of("analytics")), diskCache.get("bob"));
+    }
+  }
+
+  @Test
+  public void preExistingEmptyDiskCacheEntryIsBypassedAndRepaired() throws Exception {
+    File cacheFile = temp.newFile("preexisting-empty-groups.json");
+    GroupDiskCacheConfig config = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 3600L, 0L, true);
+    try (GroupDiskCache diskCache = new GroupDiskCache(config, new PrometheusMetrics());
+         UserGroupResolver resolver = new UserGroupResolver(diskCache, userName -> List.of("data_eng"))) {
+      diskCache.put("carol", List.of());
+
+      Assert.assertEquals(List.of("data_eng"), resolver.resolveGroups("carol"));
+      Assert.assertEquals(Optional.of(List.of("data_eng")), diskCache.get("carol"));
+    }
+  }
+
+  @Test
   public void concurrentCacheMissesForSameUserShareSingleDirectoryLookup() throws Exception {
     File cacheFile = temp.newFile("singleflight-groups.json");
     GroupDiskCacheConfig config = new GroupDiskCacheConfig(

@@ -937,4 +937,21 @@ public class RoutingMetaStoreProxyRangerTest {
     sp.setPolicies(List.of(p1, p2));
     return sp;
   }
+
+  @Test
+  public void testFormatGroupsPreviewTruncatesLongLists() {
+    Assert.assertEquals("[]", RoutingSupport.formatGroupsPreview(null));
+    Assert.assertEquals("[]", RoutingSupport.formatGroupsPreview(List.of()));
+    Assert.assertEquals("[sales, finance]", RoutingSupport.formatGroupsPreview(List.of("sales", "finance")));
+
+    List<String> manyGroups = new java.util.ArrayList<>();
+    for (int i = 1; i <= 25; i++) {
+      manyGroups.add("g" + i);
+    }
+    String preview = RoutingSupport.formatGroupsPreview(manyGroups);
+    Assert.assertTrue(preview.startsWith("[g1, g2,"));
+    Assert.assertTrue(preview.contains("g20]"));
+    Assert.assertFalse(preview.contains("g21"));
+    Assert.assertTrue(preview.endsWith("(+5 more)"));
+  }
 }

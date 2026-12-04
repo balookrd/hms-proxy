@@ -16,8 +16,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import org.apache.ranger.authorization.hadoop.config.RangerPluginConfig;
 import org.apache.ranger.plugin.audit.RangerDefaultAuditHandler;
@@ -33,6 +35,7 @@ import org.slf4j.LoggerFactory;
 public class RangerMetadataAuthorizer implements MetadataAuthorizer {
   private static final Logger LOG = LoggerFactory.getLogger(RangerMetadataAuthorizer.class);
   private static final int MAX_CME_RETRIES = 2;
+  private static final long CME_RETRY_BASE_BACKOFF_MS = 5L;
   private static final String DEFAULT_POLICY_REST_URL = "http://localhost:6080";
 
   private final Map<String, RangerBasePlugin> pluginsByCatalog;
@@ -451,9 +454,11 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
         return evaluateAccess(plugin, request);
       } catch (ConcurrentModificationException e) {
         if (attempt < MAX_CME_RETRIES) {
-          LOG.warn("ConcurrentModificationException in Ranger SDK during access check for user '{}', retrying ({}/{})",
-              request.getUser(), attempt + 1, MAX_CME_RETRIES, e);
-          Thread.yield();
+          long backoffMs = CME_RETRY_BASE_BACKOFF_MS * (attempt + 1);
+          LOG.warn("ConcurrentModificationException in Ranger SDK during access check for user '{}', "
+                  + "retrying ({}/{}) after {} ms",
+              request.getUser(), attempt + 1, MAX_CME_RETRIES, backoffMs, e);
+          LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(backoffMs));
         } else {
           LOG.error("Persistent ConcurrentModificationException in Ranger SDK during access check for user '{}' "
                   + "after {} retries; denying access (fail-closed)",

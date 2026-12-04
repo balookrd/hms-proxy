@@ -8,6 +8,13 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ## [Unreleased]
 
+### Исправлено
+
+- **Защита `GroupDiskCache` от «отравления» пустым ответом службы каталогов (`UserGroupResolver`)**: если AD/LDAP-маппинг возвращает пустой список групп без исключения, `UserGroupResolver` больше не перезаписывает ранее кэшированные группы пустым массивом на весь `entry-ttl-seconds`, а отдаёт непустую stale-запись (либо возвращает `[]` без кэширования на диск, чтобы следующий запрос повторил обращение к каталогу). Уже существующие пустые записи в `GroupDiskCache` также обходятся и переразрешаются.
+- **Устойчивость ретраев Ranger при `ConcurrentModificationException` и диагностика отказов (`RangerMetadataAuthorizer`, `RoutingSupport`)**:
+  - В `RangerMetadataAuthorizer.evaluateAccessWithRetry` голый `Thread.yield()` заменён на короткий backoff (`5 мс` / `10 мс`), чтобы фоновый `PolicyRefresher` успевал завершить переключение `RangerPolicyEngine`.
+  - При прямых отказах Ranger в `RoutingSupport.validateExposedDatabaseAccess` / `validateExposedTableAccess` добавлен `WARN`-лог с методом RPC, каталогом, БД/таблицей, пользователем, числом и превью групп (до 20), `authMechanism` и `remoteAddress`.
+
 ## [v26.12.0] - 2026-12-01
 
 ### Добавлено / Улучшено
