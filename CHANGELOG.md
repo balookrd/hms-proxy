@@ -10,6 +10,10 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ### Исправлено
 
+- **Устойчивость ZooKeeper delegation-token store и остальных ZK-клиентов при сбоях сети и SASL (`ResilientZooKeeperTokenStore`, `FrontDoorSecurity`, `ZooKeeperSyntheticReadLockStore`, `ZooKeeperCacheInvalidator`)**:
+  - `FrontDoorSecurity` автоматически подменяет штатный Hive `ZooKeeperTokenStore` на `ResilientZooKeeperTokenStore`: при ошибках `NoAuth` / `AuthFailed` / `SessionExpired` / `IllegalStateException` клиент пересоздаёт `CuratorFramework` (с cooldown 5 с) и обновляет Kerberos JAAS/TGT вместо бесконечного залипания в состоянии `STARTED`.
+  - Добавлено короткое fail-fast окно (5 с) при потере связи с ZooKeeper (`SUSPENDED`/`LOST`/`ConnectionLoss`), сбрасываемое сразу при `CONNECTED`/`RECONNECTED`, чтобы `TokenStoreDelegationTokenSecretManager` не удерживал монитор и потоки `TThreadPoolServer` минутами на ретраях Curator.
+  - В `FrontDoorSecurity.delegationTokenMetaException` добавлено `WARN`-логирование корневой причины ошибки; `ZooKeeperSyntheticReadLockStore` и `ZooKeeperCacheInvalidator` также обновляют JAAS/переподключают клиент при `NoAuth`/`AuthFailed`.
 - **Защита `GroupDiskCache` от «отравления» пустым ответом службы каталогов (`UserGroupResolver`)**: если AD/LDAP-маппинг возвращает пустой список групп без исключения, `UserGroupResolver` больше не перезаписывает ранее кэшированные группы пустым массивом на весь `entry-ttl-seconds`, а отдаёт непустую stale-запись (либо возвращает `[]` без кэширования на диск, чтобы следующий запрос повторил обращение к каталогу). Уже существующие пустые записи в `GroupDiskCache` также обходятся и переразрешаются.
 - **Устойчивость ретраев Ranger при `ConcurrentModificationException` и диагностика отказов (`RangerMetadataAuthorizer`, `RoutingSupport`)**:
   - В `RangerMetadataAuthorizer.evaluateAccessWithRetry` голый `Thread.yield()` заменён на короткий backoff (`5 мс` / `10 мс`), чтобы фоновый `PolicyRefresher` успевал завершить переключение `RangerPolicyEngine`.

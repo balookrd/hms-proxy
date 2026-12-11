@@ -106,6 +106,7 @@ public final class FrontDoorSecurity implements AutoCloseable {
 
     ensureKeytabLoginUser(config, securityConf, ProcessKerberosConfiguration.processWide());
     ProxyUsers.refreshSuperUserGroupsConfiguration(securityConf);
+    useResilientZooKeeperTokenStore(securityConf);
 
     HadoopThriftAuthBridge bridge = HadoopThriftAuthBridge.getBridge();
     String serverPrincipal = KerberosPrincipalUtil.resolveForLocalHost(config.security().serverPrincipal());
@@ -181,8 +182,7 @@ public final class FrontDoorSecurity implements AutoCloseable {
     if (!config.security().kerberosEnabled()) {
       return;
     }
-    String tokenStoreClass = tokenStoreClass(conf);
-    if (!tokenStoreClass.endsWith(".ZooKeeperTokenStore")) {
+    if (!isZooKeeperTokenStore(conf)) {
       return;
     }
     if (!config.security().frontDoorConf().containsKey(METASTORE_KERBEROS_PRINCIPAL_KEY)) {
@@ -202,7 +202,7 @@ public final class FrontDoorSecurity implements AutoCloseable {
     if (!config.security().kerberosEnabled()) {
       return;
     }
-    if (!tokenStoreClass(conf).endsWith(".ZooKeeperTokenStore")) {
+    if (!isZooKeeperTokenStore(conf)) {
       return;
     }
     String principal = KerberosPrincipalUtil.resolveForLocalHost(config.security().serverPrincipal());
@@ -212,7 +212,7 @@ public final class FrontDoorSecurity implements AutoCloseable {
   }
 
   static void configureZooKeeperClientJaas(Configuration conf) throws IOException {
-    if (!tokenStoreClass(conf).endsWith(".ZooKeeperTokenStore")) {
+    if (!isZooKeeperTokenStore(conf)) {
       return;
     }
     String principal = trimToNull(conf.get(METASTORE_KERBEROS_PRINCIPAL_KEY));
@@ -224,6 +224,24 @@ public final class FrontDoorSecurity implements AutoCloseable {
     LOG.info("Configured ZooKeeper SASL client JAAS entry '{}' for delegation-token store principal {}",
         System.getProperty("zookeeper.sasl.clientconfig", "<unset>"),
         principal);
+  }
+
+  static void useResilientZooKeeperTokenStore(Configuration conf) {
+    String configured = firstConfiguredValue(conf, TOKEN_STORE_CLASS_KEY, FALLBACK_TOKEN_STORE_CLASS_KEY);
+    if (configured != null && configured.endsWith(".ZooKeeperTokenStore")) {
+      conf.set(TOKEN_STORE_CLASS_KEY, ResilientZooKeeperTokenStore.class.getName());
+      if (trimToNull(conf.get(FALLBACK_TOKEN_STORE_CLASS_KEY)) != null) {
+        conf.set(FALLBACK_TOKEN_STORE_CLASS_KEY, ResilientZooKeeperTokenStore.class.getName());
+      }
+      LOG.info("Using resilient ZooKeeper delegation-token store ({}) in place of {}",
+          ResilientZooKeeperTokenStore.class.getName(), configured);
+    }
+  }
+
+  private static boolean isZooKeeperTokenStore(Configuration conf) {
+    String tokenStoreClass = tokenStoreClass(conf);
+    return tokenStoreClass.endsWith(".ZooKeeperTokenStore")
+        || ResilientZooKeeperTokenStore.class.getName().equals(tokenStoreClass);
   }
 
   private static String tokenStoreClass(Configuration conf) {
@@ -550,6 +568,7 @@ public final class FrontDoorSecurity implements AutoCloseable {
   }
 
   private static MetaException delegationTokenMetaException(String action, Throwable cause) {
+    LOG.warn("{}: {}", action, cause.toString(), cause);
     String detail = cause.getMessage();
     String message = detail == null || detail.isBlank() ? action : action + ": " + detail;
     MetaException metaException = new MetaException(message);

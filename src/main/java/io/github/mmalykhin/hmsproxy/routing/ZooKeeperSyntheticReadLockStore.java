@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.curator.framework.CuratorFramework;
 import org.apache.curator.framework.CuratorFrameworkFactory;
 import org.apache.curator.retry.ExponentialBackoffRetry;
@@ -42,32 +43,106 @@ final class ZooKeeperSyntheticReadLockStore implements SyntheticReadLockStore {
   private static final Logger LOG = LoggerFactory.getLogger(ZooKeeperSyntheticReadLockStore.class);
   private static final int SERIALIZATION_VERSION = 1;
   private static final int MAX_CAS_ATTEMPTS = 8;
+  private static final long RESET_COOLDOWN_MS = 5_000L;
 
-  private final CuratorFramework client;
+  private final ProxyConfig config;
+  private final SyntheticReadLockStoreZooKeeperConfig zooKeeperConfig;
+  private final Object clientLock = new Object();
+  private final AtomicBoolean closed = new AtomicBoolean(false);
   private final String locksRootPath;
   private final String txnIndexRootPath;
+  private volatile CuratorFramework client;
+  private volatile long lastResetAtMs;
 
   ZooKeeperSyntheticReadLockStore(ProxyConfig config) throws Exception {
-    SyntheticReadLockStoreZooKeeperConfig zooKeeper = config.syntheticReadLockStore().zooKeeper();
+    this.config = config;
+    this.zooKeeperConfig = config.syntheticReadLockStore().zooKeeper();
     configureSecurity(config);
-    this.client = CuratorFrameworkFactory.builder()
-        .connectString(zooKeeper.connectString())
-        .connectionTimeoutMs(zooKeeper.connectionTimeoutMs())
-        .sessionTimeoutMs(zooKeeper.sessionTimeoutMs())
-        .retryPolicy(new ExponentialBackoffRetry(zooKeeper.baseSleepMs(), zooKeeper.maxRetries()))
-        .build();
-    this.locksRootPath = normalizedZnode(zooKeeper.znode()) + "/locks";
-    this.txnIndexRootPath = normalizedZnode(zooKeeper.znode()) + "/txns";
-    client.start();
-    if (!client.blockUntilConnected(zooKeeper.connectionTimeoutMs(), TimeUnit.MILLISECONDS)) {
-      client.close();
-      throw new IOException("Timed out connecting to ZooKeeper synthetic read-lock store at "
-          + zooKeeper.connectString());
-    }
+    this.locksRootPath = normalizedZnode(zooKeeperConfig.znode()) + "/locks";
+    this.txnIndexRootPath = normalizedZnode(zooKeeperConfig.znode()) + "/txns";
+    this.client = startNewClient();
     createPathIfMissing(locksRootPath);
     createPathIfMissing(txnIndexRootPath);
     LOG.info("Synthetic read-lock store started in ZooKeeper mode with connectString='{}', znode='{}'",
-        zooKeeper.connectString(), normalizedZnode(zooKeeper.znode()));
+        zooKeeperConfig.connectString(), normalizedZnode(zooKeeperConfig.znode()));
+  }
+
+  private CuratorFramework startNewClient() throws IOException, InterruptedException {
+    CuratorFramework created = CuratorFrameworkFactory.builder()
+        .connectString(zooKeeperConfig.connectString())
+        .connectionTimeoutMs(zooKeeperConfig.connectionTimeoutMs())
+        .sessionTimeoutMs(zooKeeperConfig.sessionTimeoutMs())
+        .retryPolicy(new ExponentialBackoffRetry(zooKeeperConfig.baseSleepMs(), zooKeeperConfig.maxRetries()))
+        .build();
+    created.start();
+    if (!created.blockUntilConnected(zooKeeperConfig.connectionTimeoutMs(), TimeUnit.MILLISECONDS)) {
+      created.close();
+      throw new IOException("Timed out connecting to ZooKeeper synthetic read-lock store at "
+          + zooKeeperConfig.connectString());
+    }
+    return created;
+  }
+
+  private CuratorFramework currentClient() {
+    return client;
+  }
+
+  @FunctionalInterface
+  private interface ZkCall<T> {
+    T run(CuratorFramework curator) throws Exception;
+  }
+
+  private <T> T withClient(ZkCall<T> call) throws Exception {
+    CuratorFramework active = currentClient();
+    try {
+      return call.run(active);
+    } catch (Exception e) {
+      resetClientOnAuthOrStateError(active, e);
+      throw e;
+    }
+  }
+
+  private void resetClientOnAuthOrStateError(CuratorFramework failedClient, Throwable error) {
+    Throwable current = error;
+    boolean resetNeeded = false;
+    while (current != null) {
+      if (current instanceof KeeperException.NoAuthException
+          || current instanceof KeeperException.AuthFailedException
+          || current instanceof IllegalStateException) {
+        resetNeeded = true;
+        break;
+      }
+      current = current.getCause();
+    }
+    if (!resetNeeded) {
+      return;
+    }
+    synchronized (clientLock) {
+      if (closed.get() || client != failedClient) {
+        return;
+      }
+      long nowMs = System.currentTimeMillis();
+      if (lastResetAtMs != 0L && nowMs - lastResetAtMs < RESET_COOLDOWN_MS) {
+        return;
+      }
+      lastResetAtMs = nowMs;
+      LOG.warn("Synthetic read-lock store encountered ZooKeeper auth/state failure ({}), resetting client",
+          error.toString());
+      try {
+        failedClient.close();
+      } catch (RuntimeException e) {
+        LOG.warn("Ignoring error while closing stale synthetic read-lock ZooKeeper client", e);
+      }
+      try {
+        configureSecurity(config);
+        this.client = startNewClient();
+      } catch (Exception e) {
+        if (e instanceof InterruptedException) {
+          Thread.currentThread().interrupt();
+        }
+        LOG.warn("Failed to recreate synthetic read-lock ZooKeeper client after auth/state failure", e);
+      }
+    }
   }
 
   @Override
@@ -87,17 +162,17 @@ final class ZooKeeperSyntheticReadLockStore implements SyntheticReadLockStore {
         externalDbName,
         ownerInstanceId,
         createdAtMs);
-    String createdPath = client.create()
+    String createdPath = withClient(curator -> curator.create()
         .creatingParentContainersIfNeeded()
         .withMode(CreateMode.PERSISTENT_SEQUENTIAL)
-        .forPath(locksRootPath + "/lock-", serialize(provisional));
+        .forPath(locksRootPath + "/lock-", serialize(provisional)));
     long lockId = SyntheticReadLockManager.lockIdForSequence(parseSequence(createdPath));
     SyntheticReadLockManager.SyntheticLockState state = provisional.withLockId(lockId);
     // Publish the txn index entry before the lock becomes visible, so a commit that races with
     // this create can never miss the lock it is supposed to release.
     createTxnIndexEntry(txnId, lockId);
     // version(0): the node was just created, so its ZK version is guaranteed to be 0.
-    client.setData().withVersion(0).forPath(createdPath, serialize(state));
+    withClient(curator -> curator.setData().withVersion(0).forPath(createdPath, serialize(state)));
     return state;
   }
 
@@ -105,7 +180,8 @@ final class ZooKeeperSyntheticReadLockStore implements SyntheticReadLockStore {
   public SyntheticReadLockManager.SyntheticLockState get(long lockId) throws Exception {
     String path = lockPath(lockId);
     try {
-      SyntheticReadLockManager.SyntheticLockState state = deserialize(client.getData().forPath(path));
+      SyntheticReadLockManager.SyntheticLockState state = deserialize(
+          withClient(curator -> curator.getData().forPath(path)));
       // Guard against provisional nodes left by a proxy that crashed between create() and setData().
       // Such nodes contain lockId=0 and must be treated as non-existent.
       if (state.lockId() != lockId) {
@@ -124,14 +200,14 @@ final class ZooKeeperSyntheticReadLockStore implements SyntheticReadLockStore {
       Stat stat = new Stat();
       byte[] data;
       try {
-        data = client.getData().storingStatIn(stat).forPath(path);
+        data = withClient(curator -> curator.getData().storingStatIn(stat).forPath(path));
       } catch (KeeperException.NoNodeException ignored) {
         return;
       }
       SyntheticReadLockManager.SyntheticLockState current = deserialize(data);
       SyntheticReadLockManager.SyntheticLockState updated = current.touched(nowMs);
       try {
-        client.setData().withVersion(stat.getVersion()).forPath(path, serialize(updated));
+        withClient(curator -> curator.setData().withVersion(stat.getVersion()).forPath(path, serialize(updated)));
         return;
       } catch (KeeperException.BadVersionException ignored) {
         // Another proxy already refreshed the same synthetic lock; retry with the new version.
@@ -268,7 +344,14 @@ final class ZooKeeperSyntheticReadLockStore implements SyntheticReadLockStore {
 
   @Override
   public void close() {
-    client.close();
+    if (!closed.compareAndSet(false, true)) {
+      return;
+    }
+    synchronized (clientLock) {
+      if (client != null) {
+        client.close();
+      }
+    }
   }
 
   private void configureSecurity(ProxyConfig config) throws IOException {
@@ -292,10 +375,14 @@ final class ZooKeeperSyntheticReadLockStore implements SyntheticReadLockStore {
   }
 
   private List<String> childrenOf(String path) throws Exception {
+    CuratorFramework active = currentClient();
     try {
-      return client.getChildren().forPath(path);
+      return active.getChildren().forPath(path);
     } catch (KeeperException.NoNodeException ignored) {
       return List.of();
+    } catch (Exception e) {
+      resetClientOnAuthOrStateError(active, e);
+      throw e;
     }
   }
 
@@ -385,7 +472,7 @@ final class ZooKeeperSyntheticReadLockStore implements SyntheticReadLockStore {
 
   private SyntheticReadLockManager.SyntheticLockState readState(String path) throws Exception {
     try {
-      return deserialize(client.getData().forPath(path));
+      return deserialize(withClient(curator -> curator.getData().forPath(path)));
     } catch (KeeperException.NoNodeException ignored) {
       return null;
     }
@@ -393,7 +480,10 @@ final class ZooKeeperSyntheticReadLockStore implements SyntheticReadLockStore {
 
   private void deleteIfPresent(String path) throws Exception {
     try {
-      client.delete().guaranteed().forPath(path);
+      withClient(curator -> {
+        curator.delete().guaranteed().forPath(path);
+        return null;
+      });
     } catch (KeeperException.NoNodeException ignored) {
     }
   }

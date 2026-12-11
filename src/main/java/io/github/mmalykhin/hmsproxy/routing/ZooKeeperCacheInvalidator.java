@@ -56,6 +56,8 @@ final class ZooKeeperCacheInvalidator implements CacheInvalidator {
   private final LocalCacheInvalidator localInvalidator;
   private final PrometheusMetrics metrics;
   private final LongSupplier clock;
+  private final String kerberosPrincipal;
+  private final String kerberosKeytab;
   private final AtomicBoolean closed = new AtomicBoolean(false);
   private final ExecutorService publishExecutor;
   private PathChildrenCache pathChildrenCache;
@@ -83,6 +85,10 @@ final class ZooKeeperCacheInvalidator implements CacheInvalidator {
     this.localInvalidator = localInvalidator;
     this.metrics = metrics;
     this.clock = System::currentTimeMillis;
+    this.kerberosPrincipal = config.security().kerberosEnabled()
+        ? KerberosPrincipalUtil.resolveForLocalHost(config.security().serverPrincipal())
+        : null;
+    this.kerberosKeytab = config.security().kerberosEnabled() ? config.security().keytab() : null;
     this.publishExecutor = startPublishExecutor();
 
     try {
@@ -118,6 +124,8 @@ final class ZooKeeperCacheInvalidator implements CacheInvalidator {
     this.localInvalidator = localInvalidator;
     this.metrics = metrics;
     this.clock = clock != null ? clock : System::currentTimeMillis;
+    this.kerberosPrincipal = null;
+    this.kerberosKeytab = null;
     this.publishExecutor = startPublishExecutor();
 
     try {
@@ -248,6 +256,7 @@ final class ZooKeeperCacheInvalidator implements CacheInvalidator {
       }
     } catch (Exception e) {
       if (!closed.get()) {
+        refreshKerberosJaasOnAuthError(e);
         LOG.warn("Failed to publish distributed cache invalidation event {} to ZooKeeper", event, e);
         if (metrics != null) {
           metrics.recordDistributedCacheInvalidationError("publish");
@@ -318,6 +327,7 @@ final class ZooKeeperCacheInvalidator implements CacheInvalidator {
         }
       }
     } catch (Exception e) {
+      refreshKerberosJaasOnAuthError(e);
       LOG.warn("Failed to purge expired distributed cache invalidation events from ZooKeeper", e);
       if (metrics != null) {
         metrics.recordDistributedCacheInvalidationError("cleanup");
@@ -374,6 +384,33 @@ final class ZooKeeperCacheInvalidator implements CacheInvalidator {
       trimmed = trimmed.substring(0, trimmed.length() - 1);
     }
     return trimmed;
+  }
+
+  private void refreshKerberosJaasOnAuthError(Throwable error) {
+    if (kerberosPrincipal == null || kerberosKeytab == null) {
+      return;
+    }
+    Throwable current = error;
+    boolean authFailure = false;
+    while (current != null) {
+      if (current instanceof KeeperException.NoAuthException
+          || current instanceof KeeperException.AuthFailedException) {
+        authFailure = true;
+        break;
+      }
+      current = current.getCause();
+    }
+    if (!authFailure) {
+      return;
+    }
+    try {
+      SecurityUtils.setZookeeperClientKerberosJaasConfig(kerberosPrincipal, kerberosKeytab);
+      LOG.info("Refreshed ZooKeeper SASL client JAAS entry after auth failure for principal {}",
+          kerberosPrincipal);
+    } catch (IOException e) {
+      LOG.warn("Failed to refresh ZooKeeper SASL client JAAS entry for principal {}",
+          kerberosPrincipal, e);
+    }
   }
 
   private void configureSecurity(ProxyConfig config) throws IOException {

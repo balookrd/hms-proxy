@@ -57,6 +57,32 @@ public class FrontDoorSecurityTest {
   }
 
   @Test
+  public void useResilientZooKeeperTokenStoreReplacesHiveZooKeeperTokenStoreOnly() {
+    Configuration zkConf = new Configuration(false);
+    zkConf.set("hive.cluster.delegation.token.store.class",
+        "org.apache.hadoop.hive.metastore.security.ZooKeeperTokenStore");
+    zkConf.set("metastore.cluster.delegation.token.store.class",
+        "org.apache.hadoop.hive.metastore.security.ZooKeeperTokenStore");
+
+    FrontDoorSecurity.useResilientZooKeeperTokenStore(zkConf);
+
+    Assert.assertEquals(
+        ResilientZooKeeperTokenStore.class.getName(),
+        zkConf.get("hive.cluster.delegation.token.store.class"));
+    Assert.assertEquals(
+        ResilientZooKeeperTokenStore.class.getName(),
+        zkConf.get("metastore.cluster.delegation.token.store.class"));
+
+    Configuration dbConf = new Configuration(false);
+    dbConf.set("hive.cluster.delegation.token.store.class",
+        "org.apache.hadoop.hive.metastore.security.DBTokenStore");
+    FrontDoorSecurity.useResilientZooKeeperTokenStore(dbConf);
+    Assert.assertEquals(
+        "org.apache.hadoop.hive.metastore.security.DBTokenStore",
+        dbConf.get("hive.cluster.delegation.token.store.class"));
+  }
+
+  @Test
   public void explicitFrontDoorMetastoreKerberosOverridesWin() {
     ProxyConfig config = TestConfigFactory.kerberosConfig(java.util.Map.of(
         "hive.metastore.kerberos.principal", "hive/custom-host.example.com@EXAMPLE.COM",
