@@ -10,6 +10,10 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ### Исправлено
 
+- **Исправлено «залипание» новых групп AD/LDAP в дисковом кэше групп (`GroupDiskCache`, `GroupDiskCacheConfig`, `UserGroupResolver`, `ManagementHttpServer`)**:
+  - Дефолтный `security.group-disk-cache.entry-ttl-seconds` снижен с `86400` (24 часа) до `300` (5 минут, вровень с `hadoop.security.groups.cache.secs`), чтобы недавно выданные группы доступа подхватывались за минуты, а не спустя сутки.
+  - Введён отдельный ключ `security.group-disk-cache.stale-ttl-seconds` (дефолт `86400`, 24 часа), разделяющий окно свежести (`entry-ttl-seconds`) и срок хранения stale-резерва на диске/в памяти для fallback при сбоях AD/LDAP и рестартах; при `entry-ttl-seconds > 3600` или `0` на старте выводится `WARN`.
+  - Добавлен административный эндпоинт `POST /admin/groups/invalidate` (опционально `?user=<name>`, защищён `management.allowed-client-ips`), который сквозным образом сбрасывает и `GroupDiskCache` (с немедленной записью на диск), и кэш Hadoop `Groups`.
 - **Безопасный no-op для `flushCache()` от не-админов и `DIGEST-MD5` клиентов под Kerberos (`CompatibilityHandler`, `PrincipalUtil`, `FrontDoorSecurity`)**:
   - `CompatibilityHandler.handleFlushCache` больше не бросает `MetaException` для обычных пользователей и клиентов с delegation token (`authMechanism=DIGEST-MD5`) при `security.mode=KERBEROS` (в Hive Thrift IDL `void flushCache()` не объявляет исключений, из-за чего отказ приводил к `TApplicationException: Internal error processing flushCache` на клиентах): неавторизованные вызовы безопасно игнорируются как no-op без сброса кэшей прокси и без обращения к бэкенду.
   - Проверка `security.token-store-admin-principals` вынесена в общий helper `PrincipalUtil.matchesConfiguredPrincipal` и унифицирована между `FrontDoorSecurity` и `CompatibilityHandler` (поддерживаются и полные принципалы, и короткие имена в том же realm).

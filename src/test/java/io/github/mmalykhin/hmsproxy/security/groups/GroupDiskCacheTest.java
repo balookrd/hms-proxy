@@ -85,9 +85,9 @@ public class GroupDiskCacheTest {
     );
     MAPPER.writeValue(cacheFile, payload);
 
-    // TTL is 300 seconds (300_000 ms)
+    // entryTtl=300s, staleTtl=1000s: oldTime is 5000s ago -> past staleTtl and skipped
     GroupDiskCacheConfig config = new GroupDiskCacheConfig(
-        true, cacheFile.getAbsolutePath(), 300L, 0L, true);
+        true, cacheFile.getAbsolutePath(), 300L, 1000L, 0L, true, GroupDiskCacheConfig.DEFAULT_MAX_ENTRIES);
     PrometheusMetrics metrics = new PrometheusMetrics();
 
     try (GroupDiskCache cache = new GroupDiskCache(config, metrics, () -> now)) {
@@ -300,5 +300,78 @@ public class GroupDiskCacheTest {
     }
     String[] leftovers = temp.getRoot().list((dir, name) -> name.contains(".tmp."));
     Assert.assertEquals(0, leftovers == null ? 0 : leftovers.length);
+  }
+
+  @Test
+  public void defaultEntryTtlIsFiveMinutesSoNewGroupsArePickedUpPromptly() {
+    Assert.assertEquals(300L, GroupDiskCacheConfig.DEFAULT_ENTRY_TTL_SECONDS);
+  }
+
+  @Test
+  public void startupLoadsEntriesPastEntryTtlAsStaleFallback() throws Exception {
+    File cacheFile = temp.newFile("group-cache-stale-on-startup.json");
+    long now = 10_000_000L;
+    long pastEntryTtl = now - 600_000L; // 10 minutes ago (> 300s entryTtl, < 24h staleTtl)
+    DiskCachePayload payload = new DiskCachePayload(
+        1,
+        now,
+        Map.of(
+            "alice", new CachedUserGroups(List.of("analytics"), now),
+            "bob", new CachedUserGroups(List.of("sales"), pastEntryTtl)
+        )
+    );
+    MAPPER.writeValue(cacheFile, payload);
+
+    GroupDiskCacheConfig config = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 300L, 0L, true);
+    try (GroupDiskCache cache = new GroupDiskCache(config, new PrometheusMetrics(), () -> now)) {
+      Assert.assertEquals(Optional.of(List.of("analytics")), cache.get("alice"));
+      Assert.assertEquals(Optional.empty(), cache.get("bob"));
+      Assert.assertEquals(Optional.of(List.of("sales")), cache.getStale("bob"));
+    }
+  }
+
+  @Test
+  public void staleEntryExpiresAfterStaleTtl() throws Exception {
+    File cacheFile = temp.newFile("group-cache-stale-ttl.json");
+    AtomicLong clock = new AtomicLong(100_000L);
+    GroupDiskCacheConfig config = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 60L, 300L, 0L, false, GroupDiskCacheConfig.DEFAULT_MAX_ENTRIES);
+    try (GroupDiskCache cache = new GroupDiskCache(config, new PrometheusMetrics(), clock::get)) {
+      cache.put("alice", List.of("devs"));
+      clock.addAndGet(120_000L); // past 60s entryTtl, within 300s staleTtl
+      Assert.assertEquals(Optional.empty(), cache.get("alice"));
+      Assert.assertEquals(Optional.of(List.of("devs")), cache.getStale("alice"));
+
+      clock.addAndGet(200_000L); // total 320s -> past 300s staleTtl
+      Assert.assertEquals(Optional.empty(), cache.getStale("alice"));
+    }
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void rejectsStaleTtlShorterThanEntryTtl() {
+    new GroupDiskCacheConfig(true, "/tmp/groups.json", 600L, 300L, 60L, true, 1000);
+  }
+
+  @Test
+  public void invalidateRemovesSingleUserAndInvalidateAllClearsCache() throws Exception {
+    File cacheFile = temp.newFile("group-cache-invalidate.json");
+    GroupDiskCacheConfig config = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 300L, 0L, false);
+    try (GroupDiskCache cache = new GroupDiskCache(config, new PrometheusMetrics())) {
+      cache.put("alice", List.of("g1"));
+      cache.put("bob", List.of("g2"));
+      cache.put("carol", List.of("g3"));
+
+      Assert.assertTrue(cache.invalidate("alice"));
+      Assert.assertFalse(cache.invalidate("alice"));
+      Assert.assertEquals(Optional.empty(), cache.get("alice"));
+      Assert.assertEquals(Optional.empty(), cache.getStale("alice"));
+      Assert.assertEquals(2, cache.size());
+
+      Assert.assertEquals(2, cache.invalidateAll());
+      Assert.assertEquals(0, cache.size());
+      Assert.assertEquals(0, cache.invalidateAll());
+    }
   }
 }

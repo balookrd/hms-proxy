@@ -202,4 +202,54 @@ public class UserGroupResolverTest {
       pool.shutdownNow();
     }
   }
+
+  @Test
+  public void invalidateClearsDiskCacheAndRefreshesHadoopGroupsSoNewGroupAppearsImmediately() throws Exception {
+    File cacheFile = new File(temp.getRoot(), "invalidate-groups.json");
+    GroupDiskCacheConfig config = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 300L, 0L, false);
+    AtomicInteger refreshCalls = new AtomicInteger();
+    AtomicInteger lookupCalls = new AtomicInteger();
+    try (GroupDiskCache diskCache = new GroupDiskCache(config, new PrometheusMetrics());
+         UserGroupResolver resolver = new UserGroupResolver(
+             diskCache,
+             userName -> lookupCalls.incrementAndGet() == 1
+                 ? List.of("base_group")
+                 : List.of("base_group", "new_access_group"),
+             refreshCalls::incrementAndGet)) {
+      Assert.assertEquals(List.of("base_group"), resolver.resolveGroups("alice"));
+      // Still cached before TTL expires
+      Assert.assertEquals(List.of("base_group"), resolver.resolveGroups("alice"));
+      Assert.assertEquals(1, lookupCalls.get());
+
+      UserGroupResolver.InvalidationResult result = resolver.invalidate("alice");
+      Assert.assertEquals(1, result.removedEntries());
+      Assert.assertTrue(result.hadoopGroupsRefreshed());
+      Assert.assertEquals(1, refreshCalls.get());
+
+      Assert.assertEquals(List.of("base_group", "new_access_group"), resolver.resolveGroups("alice"));
+      Assert.assertEquals(2, lookupCalls.get());
+    }
+  }
+
+  @Test
+  public void invalidatePersistsRemovalAcrossRestart() throws Exception {
+    File cacheFile = new File(temp.getRoot(), "invalidate-persist-groups.json");
+    GroupDiskCacheConfig config = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 300L, 0L, false);
+    try (GroupDiskCache diskCache = new GroupDiskCache(config, new PrometheusMetrics());
+         UserGroupResolver resolver = new UserGroupResolver(diskCache, u -> List.of("old_group"), () -> {})) {
+      Assert.assertEquals(List.of("old_group"), resolver.resolveGroups("alice"));
+      Assert.assertTrue(diskCache.persistToDisk());
+
+      UserGroupResolver.InvalidationResult result = resolver.invalidate("alice");
+      Assert.assertEquals(1, result.removedEntries());
+    }
+
+    // After restart, the invalidated entry must not come back from disk
+    try (GroupDiskCache reloaded = new GroupDiskCache(config, new PrometheusMetrics())) {
+      Assert.assertEquals(Optional.empty(), reloaded.get("alice"));
+      Assert.assertEquals(Optional.empty(), reloaded.getStale("alice"));
+    }
+  }
 }

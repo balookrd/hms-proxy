@@ -127,6 +127,10 @@ public final class RoutingMetaStoreProxy implements InvocationHandler, Hortonwor
         handler);
   }
 
+  public io.github.mmalykhin.hmsproxy.security.groups.UserGroupResolver userGroupResolver() {
+    return userGroupResolver;
+  }
+
   @Override
   public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
     String name = method.getName();

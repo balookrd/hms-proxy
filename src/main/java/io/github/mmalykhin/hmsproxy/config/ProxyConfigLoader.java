@@ -441,6 +441,7 @@ public final class ProxyConfigLoader {
       "security.group-disk-cache.enabled",
       "security.group-disk-cache.path",
       "security.group-disk-cache.entry-ttl-seconds",
+      "security.group-disk-cache.stale-ttl-seconds",
       "security.group-disk-cache.persist-interval-seconds",
       "security.group-disk-cache.persist-on-shutdown",
       "security.group-disk-cache.max-entries",

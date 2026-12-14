@@ -10,6 +10,10 @@ For a Russian version, see [CHANGELOG.md](CHANGELOG.md).
 
 ### Fixed
 
+- **Fixed stale AD/LDAP group memberships lingering in the on-disk group cache (`GroupDiskCache`, `GroupDiskCacheConfig`, `UserGroupResolver`, `ManagementHttpServer`)**:
+  - Lowered the default `security.group-disk-cache.entry-ttl-seconds` from `86400` (24 hours) to `300` (5 minutes, matching `hadoop.security.groups.cache.secs`) so newly granted access groups are picked up within minutes instead of waiting up to 24 hours.
+  - Added `security.group-disk-cache.stale-ttl-seconds` (default `86400`, 24 hours) to separate freshness TTL (`entry-ttl-seconds`) from serve-stale fallback retention on disk and in memory across outages and restarts; logs a startup `WARN` when `entry-ttl-seconds` is `0` or `> 3600`.
+  - Added management endpoint `POST /admin/groups/invalidate` (optional `?user=<name>`, protected by `management.allowed-client-ips`) that clears `GroupDiskCache` (persisting the removal immediately) and refreshes Hadoop `Groups` end-to-end.
 - **Safe no-op for `flushCache()` from non-admins and `DIGEST-MD5` clients under Kerberos (`CompatibilityHandler`, `PrincipalUtil`, `FrontDoorSecurity`)**:
   - `CompatibilityHandler.handleFlushCache` no longer throws `MetaException` for regular users and delegation-token clients (`authMechanism=DIGEST-MD5`) when `security.mode=KERBEROS` (in Hive Thrift IDL `void flushCache()` declares no exceptions, so throwing caused `TApplicationException: Internal error processing flushCache` on clients): unauthorized calls are now safely ignored as a no-op without invalidating proxy caches or calling the backend.
   - Extracted `PrincipalUtil.matchesConfiguredPrincipal` so `CompatibilityHandler` and `FrontDoorSecurity` share the same `security.token-store-admin-principals` matching logic (supporting both full principals and same-realm short names).

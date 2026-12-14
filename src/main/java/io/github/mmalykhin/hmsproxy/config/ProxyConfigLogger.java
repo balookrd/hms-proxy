@@ -115,6 +115,7 @@ public final class ProxyConfigLogger {
     if (security.groupDiskCache().enabled()) {
       sb.append("  Group Disk Cache: enabled, path=").append(security.groupDiskCache().path())
           .append(", entryTtl=").append(security.groupDiskCache().entryTtlSeconds()).append("s")
+          .append(", staleTtl=").append(security.groupDiskCache().staleTtlSeconds()).append("s")
           .append(", persistInterval=").append(security.groupDiskCache().persistIntervalSeconds()).append("s")
           .append(", persistOnShutdown=").append(security.groupDiskCache().persistOnShutdown())
           .append(", maxEntries=").append(security.groupDiskCache().maxEntries()).append("\n");

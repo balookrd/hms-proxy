@@ -2,18 +2,24 @@ package io.github.mmalykhin.hmsproxy.app;
 
 import io.github.mmalykhin.hmsproxy.config.ProxyConfig;
 import io.github.mmalykhin.hmsproxy.config.management.ManagementConfig;
+import io.github.mmalykhin.hmsproxy.config.security.GroupDiskCacheConfig;
 import io.github.mmalykhin.hmsproxy.config.security.SecurityConfig;
 import io.github.mmalykhin.hmsproxy.config.security.SecurityMode;
 import io.github.mmalykhin.hmsproxy.config.server.ServerConfig;
 import io.github.mmalykhin.hmsproxy.config.syntheticlock.SyntheticReadLockStoreConfig;
 import io.github.mmalykhin.hmsproxy.config.syntheticlock.SyntheticReadLockStoreMode;
+import io.github.mmalykhin.hmsproxy.observability.PrometheusMetrics;
 import io.github.mmalykhin.hmsproxy.observability.ProxyObservability;
 import io.github.mmalykhin.hmsproxy.routing.CatalogRouter;
+import io.github.mmalykhin.hmsproxy.security.groups.GroupDiskCache;
+import io.github.mmalykhin.hmsproxy.security.groups.UserGroupResolver;
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -168,6 +174,63 @@ public class ManagementHttpServerTest {
     connection.setReadTimeout(10_000);
     try {
       return connection.getResponseCode();
+    } finally {
+      connection.disconnect();
+    }
+  }
+
+  @Test
+  public void invalidatesGroupCacheViaAdminPostEndpoint() throws Exception {
+    int port = freePort();
+    ProxyConfig config = config(port, ManagementConfig.DEFAULT_READINESS_CACHE_MS);
+    File cacheFile = Files.createTempFile("hms-proxy-mgmt-groups-", ".json").toFile();
+    cacheFile.deleteOnExit();
+    GroupDiskCacheConfig cacheConfig = new GroupDiskCacheConfig(
+        true, cacheFile.getAbsolutePath(), 300L, 0L, false);
+    try (GroupDiskCache diskCache = new GroupDiskCache(cacheConfig, new PrometheusMetrics());
+         UserGroupResolver resolver = new UserGroupResolver(diskCache);
+         CatalogRouter router = CatalogRouter.open(config);
+         ManagementHttpServer server = ManagementHttpServer.open(
+             config, router, new ProxyObservability(config), resolver)) {
+      diskCache.put("alice", List.of("g1"));
+      diskCache.put("bob", List.of("g2"));
+
+      // GET must be rejected with 405 and Allow: POST
+      HttpURLConnection getConn = (HttpURLConnection) URI.create(
+          "http://127.0.0.1:" + port + "/admin/groups/invalidate?user=alice").toURL().openConnection();
+      getConn.setRequestMethod("GET");
+      try {
+        Assert.assertEquals(405, getConn.getResponseCode());
+        Assert.assertEquals("POST", getConn.getHeaderField("Allow"));
+      } finally {
+        getConn.disconnect();
+      }
+
+      // POST with ?user=alice invalidates only alice
+      String userResp = post(port, "/admin/groups/invalidate?user=alice");
+      Assert.assertTrue(userResp, userResp.contains("\"scope\":\"user\""));
+      Assert.assertTrue(userResp, userResp.contains("\"user\":\"alice\""));
+      Assert.assertTrue(userResp, userResp.contains("\"removedEntries\":1"));
+      Assert.assertTrue(diskCache.get("alice").isEmpty());
+      Assert.assertTrue(diskCache.get("bob").isPresent());
+
+      // POST without ?user invalidates all remaining entries
+      String allResp = post(port, "/admin/groups/invalidate");
+      Assert.assertTrue(allResp, allResp.contains("\"scope\":\"all\""));
+      Assert.assertTrue(allResp, allResp.contains("\"removedEntries\":1"));
+      Assert.assertEquals(0, diskCache.size());
+    }
+  }
+
+  private static String post(int port, String path) throws Exception {
+    HttpURLConnection connection =
+        (HttpURLConnection) URI.create("http://127.0.0.1:" + port + path).toURL().openConnection();
+    connection.setRequestMethod("POST");
+    connection.setConnectTimeout(5_000);
+    connection.setReadTimeout(10_000);
+    try (InputStream input = connection.getInputStream()) {
+      Assert.assertEquals(200, connection.getResponseCode());
+      return new String(input.readAllBytes(), StandardCharsets.UTF_8);
     } finally {
       connection.disconnect();
     }

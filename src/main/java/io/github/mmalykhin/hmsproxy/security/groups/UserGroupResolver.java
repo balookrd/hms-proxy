@@ -21,10 +21,13 @@ public final class UserGroupResolver implements AutoCloseable {
     List<String> lookup(String userName) throws IOException;
   }
 
+  public record InvalidationResult(int removedEntries, boolean hadoopGroupsRefreshed) {}
+
   private static final Logger LOG = LoggerFactory.getLogger(UserGroupResolver.class);
 
   private final GroupDiskCache diskCache;
   private final GroupLookup groupLookup;
+  private final Runnable groupsRefresher;
   private final ConcurrentHashMap<String, CompletableFuture<List<String>>> inFlightLookups =
       new ConcurrentHashMap<>();
 
@@ -33,18 +36,57 @@ public final class UserGroupResolver implements AutoCloseable {
   }
 
   public UserGroupResolver(GroupDiskCache diskCache) {
-    this(diskCache, userName -> Groups.getUserToGroupsMappingService().getGroups(userName));
+    this(diskCache, null, null);
   }
 
   UserGroupResolver(GroupDiskCache diskCache, GroupLookup groupLookup) {
+    this(diskCache, groupLookup, null);
+  }
+
+  UserGroupResolver(GroupDiskCache diskCache, GroupLookup groupLookup, Runnable groupsRefresher) {
     this.diskCache = diskCache;
     this.groupLookup = groupLookup != null
         ? groupLookup
         : userName -> Groups.getUserToGroupsMappingService().getGroups(userName);
+    this.groupsRefresher = groupsRefresher != null
+        ? groupsRefresher
+        : () -> Groups.getUserToGroupsMappingService().refresh();
   }
 
   public GroupDiskCache diskCache() {
     return diskCache;
+  }
+
+  public InvalidationResult invalidate(String userName) {
+    int removed = 0;
+    if (diskCache != null && diskCache.isEnabled() && diskCache.invalidate(userName)) {
+      removed = 1;
+      diskCache.persistToDisk();
+    }
+    boolean refreshed = refreshHadoopGroups();
+    return new InvalidationResult(removed, refreshed);
+  }
+
+  public InvalidationResult invalidateAll() {
+    int removed = 0;
+    if (diskCache != null && diskCache.isEnabled()) {
+      removed = diskCache.invalidateAll();
+      if (removed > 0) {
+        diskCache.persistToDisk();
+      }
+    }
+    boolean refreshed = refreshHadoopGroups();
+    return new InvalidationResult(removed, refreshed);
+  }
+
+  private boolean refreshHadoopGroups() {
+    try {
+      groupsRefresher.run();
+      return true;
+    } catch (Exception e) {
+      LOG.warn("Failed to refresh Hadoop Groups cache: {}", e.getMessage());
+      return false;
+    }
   }
 
   /**

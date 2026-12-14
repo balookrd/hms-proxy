@@ -59,7 +59,7 @@ public final class HmsProxyApplication {
              ConfigReloadManager configReloadManager =
                  createReloadManager(configPath, config, router, federationLayer, handler);
              ManagementHttpServer managementServer =
-                 ManagementHttpServer.open(config, router, observability)) {
+                 ManagementHttpServer.open(config, router, observability, handler.userGroupResolver())) {
           ThriftHiveMetastore.Iface proxy =
               RoutingMetaStoreProxy.newProxy(
                   ThriftHiveMetastore.Iface.class,

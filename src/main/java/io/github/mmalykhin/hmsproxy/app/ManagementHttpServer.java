@@ -11,6 +11,7 @@ import io.github.mmalykhin.hmsproxy.observability.ProxyRuntimeState;
 import io.github.mmalykhin.hmsproxy.routing.BackendProbeRunner;
 import io.github.mmalykhin.hmsproxy.routing.CatalogRouter;
 import io.github.mmalykhin.hmsproxy.security.KerberosHealthProbe;
+import io.github.mmalykhin.hmsproxy.security.groups.UserGroupResolver;
 import io.github.mmalykhin.hmsproxy.util.ClientAddressMatcher;
 import io.github.mmalykhin.hmsproxy.util.HttpResponseWriter;
 import io.github.mmalykhin.hmsproxy.util.HttpServerTimeouts;
@@ -18,6 +19,7 @@ import io.github.mmalykhin.hmsproxy.util.JsonEscapeUtil;
 import java.io.IOException;
 import java.net.BindException;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
@@ -55,13 +57,32 @@ public final class ManagementHttpServer implements AutoCloseable {
       CatalogRouter router,
       ProxyObservability observability
   ) throws IOException {
-    return open(config, router, observability, CatalogBackend::probeConnectivity);
+    return open(config, router, observability, null, CatalogBackend::probeConnectivity);
+  }
+
+  public static ManagementHttpServer open(
+      ProxyConfig config,
+      CatalogRouter router,
+      ProxyObservability observability,
+      UserGroupResolver userGroupResolver
+  ) throws IOException {
+    return open(config, router, observability, userGroupResolver, CatalogBackend::probeConnectivity);
   }
 
   static ManagementHttpServer open(
       ProxyConfig config,
       CatalogRouter router,
       ProxyObservability observability,
+      BackendProbeRunner.BackendProbe backendProbe
+  ) throws IOException {
+    return open(config, router, observability, null, backendProbe);
+  }
+
+  static ManagementHttpServer open(
+      ProxyConfig config,
+      CatalogRouter router,
+      ProxyObservability observability,
+      UserGroupResolver userGroupResolver,
       BackendProbeRunner.BackendProbe backendProbe
   ) throws IOException {
     if (!config.management().enabled()) {
@@ -109,6 +130,37 @@ public final class ManagementHttpServer implements AutoCloseable {
         200,
         "text/plain; version=0.0.4; charset=utf-8",
         observability.metrics().render())));
+    server.createContext("/admin/groups/invalidate", wrapPostHandler(allowedClients, exchange -> {
+      if (userGroupResolver == null) {
+        respond(
+            exchange,
+            503,
+            "application/json; charset=utf-8",
+            "{\"status\":\"unavailable\",\"error\":\"Group resolver is not configured\"}\n");
+        return;
+      }
+      String user = queryParam(exchange.getRequestURI().getRawQuery(), "user");
+      if (user != null && !user.isBlank()) {
+        UserGroupResolver.InvalidationResult result = userGroupResolver.invalidate(user);
+        LOG.info("Admin invalidated group cache for user '{}' (removedEntries={}, hadoopGroupsRefreshed={})",
+            user, result.removedEntries(), result.hadoopGroupsRefreshed());
+        String body = "{\"status\":\"ok\",\"scope\":\"user\",\"user\":\""
+            + JsonEscapeUtil.escape(user)
+            + "\",\"removedEntries\":" + result.removedEntries()
+            + ",\"hadoopGroupsRefreshed\":" + result.hadoopGroupsRefreshed()
+            + "}\n";
+        respond(exchange, 200, "application/json; charset=utf-8", body);
+      } else {
+        UserGroupResolver.InvalidationResult result = userGroupResolver.invalidateAll();
+        LOG.info("Admin invalidated entire group cache (removedEntries={}, hadoopGroupsRefreshed={})",
+            result.removedEntries(), result.hadoopGroupsRefreshed());
+        String body = "{\"status\":\"ok\",\"scope\":\"all\",\"removedEntries\":"
+            + result.removedEntries()
+            + ",\"hadoopGroupsRefreshed\":" + result.hadoopGroupsRefreshed()
+            + "}\n";
+        respond(exchange, 200, "application/json; charset=utf-8", body);
+      }
+    }));
     // Without an explicit executor the built-in HttpServer serves every context from its single
     // dispatcher thread, so one /readyz call blocked on an unreachable backend would also stall
     // liveness checks and metric scrapes. Readiness probing is single-flight (see ReadinessHandler),
@@ -192,6 +244,39 @@ public final class ManagementHttpServer implements AutoCloseable {
       }
       delegate.handle(exchange);
     };
+  }
+
+  private static HttpHandler wrapPostHandler(
+      List<ClientAddressMatcher> allowedClients,
+      HttpHandler delegate
+  ) {
+    return exchange -> {
+      if (!isClientAllowed(exchange, allowedClients)) {
+        respond(exchange, 403, "text/plain; charset=utf-8", "Forbidden\n");
+        return;
+      }
+      String method = exchange.getRequestMethod();
+      if (!"POST".equalsIgnoreCase(method)) {
+        exchange.getResponseHeaders().set("Allow", "POST");
+        respond(exchange, 405, "text/plain; charset=utf-8", "Method Not Allowed\n");
+        return;
+      }
+      delegate.handle(exchange);
+    };
+  }
+
+  private static String queryParam(String rawQuery, String name) {
+    if (rawQuery == null || rawQuery.isEmpty()) {
+      return null;
+    }
+    for (String pair : rawQuery.split("&")) {
+      int eq = pair.indexOf('=');
+      String rawKey = eq >= 0 ? pair.substring(0, eq) : pair;
+      if (name.equals(URLDecoder.decode(rawKey, StandardCharsets.UTF_8))) {
+        return eq >= 0 ? URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8) : "";
+      }
+    }
+    return null;
   }
 
   private static boolean isClientAllowed(

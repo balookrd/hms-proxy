@@ -73,6 +73,11 @@ public final class GroupDiskCache implements AutoCloseable {
     this.maxCacheFileBytes = maxCacheFileBytes > 0L ? maxCacheFileBytes : DEFAULT_MAX_CACHE_FILE_BYTES;
 
     if (this.config.enabled()) {
+      if (this.config.entryTtlSeconds() == 0L || this.config.entryTtlSeconds() > 3600L) {
+        LOG.warn("Group disk cache entry-ttl-seconds={} is high; newly granted AD/LDAP group memberships "
+                + "will not be picked up until TTL expires or POST /admin/groups/invalidate is called",
+            this.config.entryTtlSeconds());
+      }
       loadFromDisk();
       if (this.config.persistIntervalSeconds() > 0) {
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -127,7 +132,44 @@ public final class GroupDiskCache implements AutoCloseable {
       return Optional.empty();
     }
     CachedUserGroups entry = cache.get(userName);
-    return entry != null ? Optional.of(entry.groups()) : Optional.empty();
+    if (entry == null) {
+      return Optional.empty();
+    }
+    if (isStaleExpired(entry, clock.getAsLong())) {
+      return Optional.empty();
+    }
+    return Optional.of(entry.groups());
+  }
+
+  public boolean invalidate(String userName) {
+    if (!config.enabled() || userName == null || userName.isBlank()) {
+      return false;
+    }
+    boolean removed = cache.remove(userName) != null;
+    if (removed) {
+      mutationGeneration.incrementAndGet();
+      updateEntriesMetric();
+      recordInvalidationMetric("user");
+    }
+    return removed;
+  }
+
+  public int invalidateAll() {
+    if (!config.enabled()) {
+      return 0;
+    }
+    int removed = 0;
+    for (String key : cache.keySet()) {
+      if (cache.remove(key) != null) {
+        removed++;
+      }
+    }
+    if (removed > 0) {
+      mutationGeneration.incrementAndGet();
+      updateEntriesMetric();
+      recordInvalidationMetric("all");
+    }
+    return removed;
   }
 
   public void put(String userName, List<String> groups) {
@@ -158,6 +200,10 @@ public final class GroupDiskCache implements AutoCloseable {
 
   private boolean isExpired(CachedUserGroups entry, long nowMs) {
     return config.entryTtlSeconds() > 0 && nowMs - entry.updatedAtEpochMs() > config.entryTtlSeconds() * 1000L;
+  }
+
+  private boolean isStaleExpired(CachedUserGroups entry, long nowMs) {
+    return config.staleTtlSeconds() > 0 && nowMs - entry.updatedAtEpochMs() > config.staleTtlSeconds() * 1000L;
   }
 
   /**
@@ -282,8 +328,9 @@ public final class GroupDiskCache implements AutoCloseable {
       }
 
       long now = clock.getAsLong();
-      long maxAgeMs = config.entryTtlSeconds() > 0 ? config.entryTtlSeconds() * 1000L : Long.MAX_VALUE;
+      long maxAgeMs = config.staleTtlSeconds() > 0 ? config.staleTtlSeconds() * 1000L : Long.MAX_VALUE;
       int loaded = 0;
+      int loadedStale = 0;
       int expired = 0;
 
       // Newest first, so a file written under a larger cap (or by an older version without one)
@@ -301,13 +348,16 @@ public final class GroupDiskCache implements AutoCloseable {
           } else if (cache.size() < config.maxEntries()) {
             cache.put(user, value);
             loaded++;
+            if (isExpired(value, now)) {
+              loadedStale++;
+            }
           }
         }
       }
 
       updateEntriesMetric();
-      LOG.info("Loaded {} user group entries from disk cache '{}' (skipped {} expired entries)",
-          loaded, targetPath, expired);
+      LOG.info("Loaded {} user group entries from disk cache '{}' ({} stale fallback, skipped {} expired entries)",
+          loaded, targetPath, loadedStale, expired);
     } catch (Exception e) {
       LOG.warn("Failed to load group disk cache from '{}': {}", targetPath, e.getMessage());
     }
@@ -350,6 +400,12 @@ public final class GroupDiskCache implements AutoCloseable {
   private void updateEntriesMetric() {
     if (metrics != null) {
       metrics.setCacheEntries("group_disk", "global", cache.size());
+    }
+  }
+
+  private void recordInvalidationMetric(String reason) {
+    if (metrics != null) {
+      metrics.recordCacheInvalidation("group_disk", "global", reason);
     }
   }
 

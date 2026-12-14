@@ -67,6 +67,9 @@ public final class SecurityConfigParser {
     String groupDiskCachePath = reader.get("security.group-disk-cache.path", GroupDiskCacheConfig.DEFAULT_PATH);
     long groupDiskCacheEntryTtlSeconds = reader.getNonNegativeLong(
         "security.group-disk-cache.entry-ttl-seconds", GroupDiskCacheConfig.DEFAULT_ENTRY_TTL_SECONDS);
+    long groupDiskCacheStaleTtlSeconds = reader.getNonNegativeLong(
+        "security.group-disk-cache.stale-ttl-seconds",
+        GroupDiskCacheConfig.defaultStaleTtlFor(groupDiskCacheEntryTtlSeconds));
     long groupDiskCachePersistIntervalSeconds = reader.getNonNegativeLong(
         "security.group-disk-cache.persist-interval-seconds", GroupDiskCacheConfig.DEFAULT_PERSIST_INTERVAL_SECONDS);
     boolean groupDiskCachePersistOnShutdown = reader.getBoolean(
@@ -79,6 +82,7 @@ public final class SecurityConfigParser {
         groupDiskCacheEnabled,
         groupDiskCachePath,
         groupDiskCacheEntryTtlSeconds,
+        groupDiskCacheStaleTtlSeconds,
         groupDiskCachePersistIntervalSeconds,
         groupDiskCachePersistOnShutdown,
         groupDiskCacheMaxEntries);
