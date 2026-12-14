@@ -486,24 +486,7 @@ public final class FrontDoorSecurity implements AutoCloseable {
   }
 
   private boolean isAuthorizedTokenStoreAdmin(String caller) {
-    if (caller == null) {
-      return false;
-    }
-    if (tokenStoreAdminPrincipals.contains(caller)) {
-      return true;
-    }
-    String callerShort = PrincipalUtil.shortUserName(caller);
-    String callerRealm = PrincipalUtil.realm(caller);
-    String expectedRealm = PrincipalUtil.realm(serverPrincipal);
-    if (expectedRealm != null && callerRealm != null && !expectedRealm.equals(callerRealm)) {
-      return false;
-    }
-    for (String entry : tokenStoreAdminPrincipals) {
-      if (entry != null && !entry.contains("@") && entry.equals(callerShort)) {
-        return true;
-      }
-    }
-    return false;
+    return PrincipalUtil.matchesConfiguredPrincipal(caller, tokenStoreAdminPrincipals, serverPrincipal);
   }
 
   public static String delegationTokenAuthorizationMessage(

@@ -871,7 +871,7 @@ Limit behavior:
 - one RPC can match several classes at once, for example a lock/txn write can count toward `write`, `txn`, and `lock`
 - when a limit is exceeded the client receives a `MetaException` and the request is recorded with `status="throttled"`
 - the number of tracked dynamic buckets (per `principal`, `source` IP, etc.) is bounded by `rate-limit.max-buckets` (default `50000`, `0` disables the cap): expired buckets are pruned first, followed by oldest-seen eviction
-- under Kerberos, `flushCache()` is restricted to same-realm service principals and `GSSAPI` admins listed in `security.token-store-admin-principals` (`NONE`/`SIMPLE` unchanged)
+- under Kerberos, `flushCache()` actually invalidates caches only for same-realm service principals and `GSSAPI` admins listed in `security.token-store-admin-principals` (both full principals and same-realm short names are supported); calls from other clients (including `DIGEST-MD5` delegation tokens and regular users) are safely ignored as a no-op without throwing, because `flushCache()` in Hive Thrift IDL declares no exceptions (`NONE`/`SIMPLE` unchanged)
 
 Example:
 

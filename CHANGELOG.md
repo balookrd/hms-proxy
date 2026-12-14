@@ -10,6 +10,9 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ### Исправлено
 
+- **Безопасный no-op для `flushCache()` от не-админов и `DIGEST-MD5` клиентов под Kerberos (`CompatibilityHandler`, `PrincipalUtil`, `FrontDoorSecurity`)**:
+  - `CompatibilityHandler.handleFlushCache` больше не бросает `MetaException` для обычных пользователей и клиентов с delegation token (`authMechanism=DIGEST-MD5`) при `security.mode=KERBEROS` (в Hive Thrift IDL `void flushCache()` не объявляет исключений, из-за чего отказ приводил к `TApplicationException: Internal error processing flushCache` на клиентах): неавторизованные вызовы безопасно игнорируются как no-op без сброса кэшей прокси и без обращения к бэкенду.
+  - Проверка `security.token-store-admin-principals` вынесена в общий helper `PrincipalUtil.matchesConfiguredPrincipal` и унифицирована между `FrontDoorSecurity` и `CompatibilityHandler` (поддерживаются и полные принципалы, и короткие имена в том же realm).
 - **Устойчивость ZooKeeper delegation-token store и остальных ZK-клиентов при сбоях сети и SASL (`ResilientZooKeeperTokenStore`, `FrontDoorSecurity`, `ZooKeeperSyntheticReadLockStore`, `ZooKeeperCacheInvalidator`)**:
   - `FrontDoorSecurity` автоматически подменяет штатный Hive `ZooKeeperTokenStore` на `ResilientZooKeeperTokenStore`: при ошибках `NoAuth` / `AuthFailed` / `SessionExpired` / `IllegalStateException` клиент пересоздаёт `CuratorFramework` (с cooldown 5 с) и обновляет Kerberos JAAS/TGT вместо бесконечного залипания в состоянии `STARTED`.
   - Добавлено короткое fail-fast окно (5 с) при потере связи с ZooKeeper (`SUSPENDED`/`LOST`/`ConnectionLoss`), сбрасываемое сразу при `CONNECTED`/`RECONNECTED`, чтобы `TokenStoreDelegationTokenSecretManager` не удерживал монитор и потоки `TThreadPoolServer` минутами на ретраях Curator.

@@ -215,6 +215,9 @@ public class RoutingMetaStoreProxyCompatibilityTest {
         .defaultCatalog("catalog1")
         .catalogs(Map.of("catalog1", catalogConfig("catalog1", "c1", null, null, Map.of("hive.metastore.uris", "thrift://one"))))
         .syntheticReadLockStore(SyntheticReadLockStoreConfig.inMemory())
+        .latencyRouting(new LatencyRoutingConfig(
+            null, null, null, null, null, null, null,
+            new ConfigValueCacheConfig(60_000L, 100), false))
         .build();
 
     AtomicInteger backendCalls = new AtomicInteger();
@@ -299,6 +302,9 @@ public class RoutingMetaStoreProxyCompatibilityTest {
         .defaultCatalog("catalog1")
         .catalogs(Map.of("catalog1", catalogConfig("catalog1", "c1", null, null, Map.of("hive.metastore.uris", "thrift://one"))))
         .syntheticReadLockStore(SyntheticReadLockStoreConfig.inMemory())
+        .latencyRouting(new LatencyRoutingConfig(
+            null, null, null, null, null, null, null,
+            new ConfigValueCacheConfig(60_000L, 100), false))
         .build();
 
     AtomicInteger backendCalls = new AtomicInteger();
@@ -599,6 +605,9 @@ public class RoutingMetaStoreProxyCompatibilityTest {
         .defaultCatalog("catalog1")
         .catalogs(Map.of("catalog1", catalogConfig("catalog1", "c1", null, null, Map.of("hive.metastore.uris", "thrift://one"))))
         .syntheticReadLockStore(SyntheticReadLockStoreConfig.inMemory())
+        .latencyRouting(new LatencyRoutingConfig(
+            null, null, null, null, null, null, null,
+            new ConfigValueCacheConfig(60_000L, 100), false))
         .build();
 
     AtomicBoolean backendUnavailable = new AtomicBoolean(true);
@@ -650,7 +659,7 @@ public class RoutingMetaStoreProxyCompatibilityTest {
         false,
         Map.of(),
         null,
-        java.util.Set.of("admin@EXAMPLE.COM"),
+        java.util.Set.of("admin@EXAMPLE.COM", "ops"),
         10_000);
     ProxyConfig config = ProxyConfig.builder()
         .server(new ServerConfig("test", "127.0.0.1", 9083, 1, 4))
@@ -659,13 +668,21 @@ public class RoutingMetaStoreProxyCompatibilityTest {
         .defaultCatalog("catalog1")
         .catalogs(Map.of("catalog1", catalogConfig("catalog1", "c1", null, null, Map.of("hive.metastore.uris", "thrift://one"))))
         .syntheticReadLockStore(SyntheticReadLockStoreConfig.inMemory())
+        .latencyRouting(new LatencyRoutingConfig(
+            null, null, null, null, null, null, null,
+            new ConfigValueCacheConfig(60_000L, 100), false))
         .build();
 
     AtomicInteger backendCalls = new AtomicInteger();
+    AtomicInteger configCalls = new AtomicInteger();
     BackendInvocationSession session = newSession((proxy, method, args) -> {
       if ("flushCache".equals(method.getName())) {
         backendCalls.incrementAndGet();
         return null;
+      }
+      if ("get_config_value".equals(method.getName())) {
+        configCalls.incrementAndGet();
+        return "cached-val";
       }
       throw new UnsupportedOperationException(method.getName());
     });
@@ -676,35 +693,62 @@ public class RoutingMetaStoreProxyCompatibilityTest {
         newBackendRuntime(config, config.catalogs().get("catalog1"), session));
     CatalogRouter router = new CatalogRouter(config, new LinkedHashMap<>(Map.of("catalog1", backend)));
     RoutingMetaStoreProxy handler = new RoutingMetaStoreProxy(config, router, new FederationLayer(config, router), null);
-    Method method = ThriftHiveMetastore.Iface.class.getMethod("flushCache");
+    Method flushMethod = ThriftHiveMetastore.Iface.class.getMethod("flushCache");
+    Method getConfigMethod = ThriftHiveMetastore.Iface.class.getMethod("get_config_value", String.class, String.class);
+
+    // Warm up configValueCache before flushCache calls
+    Assert.assertEquals("cached-val", handler.invoke(null, getConfigMethod, new Object[] {"hive.custom.key", "fallback"}));
+    Assert.assertEquals(1, configCalls.get());
 
     String prevMech = ClientRequestContext.setAuthMechanism("GSSAPI");
     String prevAuthUser = ClientRequestContext.setAuthenticatedUser("bob@EXAMPLE.COM");
     try {
-      try {
-        handler.invoke(null, method, new Object[0]);
-        Assert.fail("Regular user must be denied flushCache under KERBEROS");
-      } catch (MetaException expected) {
-        Assert.assertTrue(expected.getMessage().contains("Access denied"));
-      }
+      // Regular GSSAPI user: safe no-op, no exception, cache preserved, backend not called
+      Assert.assertNull(handler.invoke(null, flushMethod, new Object[0]));
+      Assert.assertEquals(0, backendCalls.get());
+      Assert.assertEquals("cached-val", handler.invoke(null, getConfigMethod, new Object[] {"hive.custom.key", "fallback"}));
+      Assert.assertEquals(1, configCalls.get());
 
+      // DIGEST-MD5 delegation token (regular user and even matching admin name): safe no-op
       ClientRequestContext.setAuthMechanism("DIGEST-MD5");
-      ClientRequestContext.setAuthenticatedUser("admin@EXAMPLE.COM");
-      try {
-        handler.invoke(null, method, new Object[0]);
-        Assert.fail("DIGEST token user must not invoke flushCache under KERBEROS");
-      } catch (MetaException expected) {
-        Assert.assertTrue(expected.getMessage().contains("Access denied"));
-      }
+      ClientRequestContext.setAuthenticatedUser("evblokhina");
+      Assert.assertNull(handler.invoke(null, flushMethod, new Object[0]));
+      Assert.assertEquals(0, backendCalls.get());
 
+      ClientRequestContext.setAuthenticatedUser("admin@EXAMPLE.COM");
+      Assert.assertNull(handler.invoke(null, flushMethod, new Object[0]));
+      Assert.assertEquals(0, backendCalls.get());
+      Assert.assertEquals("cached-val", handler.invoke(null, getConfigMethod, new Object[] {"hive.custom.key", "fallback"}));
+      Assert.assertEquals(1, configCalls.get());
+
+      // Cross-realm GSSAPI user matching short admin name 'ops': safe no-op
       ClientRequestContext.setAuthMechanism("GSSAPI");
-      ClientRequestContext.setAuthenticatedUser("admin@EXAMPLE.COM");
-      handler.invoke(null, method, new Object[0]);
-      Assert.assertEquals(1, backendCalls.get());
+      ClientRequestContext.setAuthenticatedUser("ops@OTHER.REALM");
+      Assert.assertNull(handler.invoke(null, flushMethod, new Object[0]));
+      Assert.assertEquals(0, backendCalls.get());
+      Assert.assertEquals("cached-val", handler.invoke(null, getConfigMethod, new Object[] {"hive.custom.key", "fallback"}));
+      Assert.assertEquals(1, configCalls.get());
 
-      ClientRequestContext.setAuthenticatedUser("hive/proxy@EXAMPLE.COM");
-      handler.invoke(null, method, new Object[0]);
+      // Full admin principal with GSSAPI: invalidates cache and invokes backend
+      ClientRequestContext.setAuthenticatedUser("admin@EXAMPLE.COM");
+      Assert.assertNull(handler.invoke(null, flushMethod, new Object[0]));
+      Assert.assertEquals(1, backendCalls.get());
+      Assert.assertEquals("cached-val", handler.invoke(null, getConfigMethod, new Object[] {"hive.custom.key", "fallback"}));
+      Assert.assertEquals(2, configCalls.get());
+
+      // Short admin principal in same realm with GSSAPI: invalidates cache and invokes backend
+      ClientRequestContext.setAuthenticatedUser("ops@EXAMPLE.COM");
+      Assert.assertNull(handler.invoke(null, flushMethod, new Object[0]));
       Assert.assertEquals(2, backendCalls.get());
+      Assert.assertEquals("cached-val", handler.invoke(null, getConfigMethod, new Object[] {"hive.custom.key", "fallback"}));
+      Assert.assertEquals(3, configCalls.get());
+
+      // Service principal with GSSAPI: invalidates cache and invokes backend
+      ClientRequestContext.setAuthenticatedUser("hive/proxy@EXAMPLE.COM");
+      Assert.assertNull(handler.invoke(null, flushMethod, new Object[0]));
+      Assert.assertEquals(3, backendCalls.get());
+      Assert.assertEquals("cached-val", handler.invoke(null, getConfigMethod, new Object[] {"hive.custom.key", "fallback"}));
+      Assert.assertEquals(4, configCalls.get());
     } finally {
       ClientRequestContext.restoreAuthMechanism(prevMech);
       ClientRequestContext.restoreAuthenticatedUser(prevAuthUser);

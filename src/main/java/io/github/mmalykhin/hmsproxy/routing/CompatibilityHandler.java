@@ -5,6 +5,7 @@ import io.github.mmalykhin.hmsproxy.compatibility.MetastoreCompatibility;
 import io.github.mmalykhin.hmsproxy.config.ProxyConfig;
 import io.github.mmalykhin.hmsproxy.observability.ProxyObservability;
 import io.github.mmalykhin.hmsproxy.security.ClientRequestContext;
+import io.github.mmalykhin.hmsproxy.util.PrincipalUtil;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -203,19 +204,20 @@ final class CompatibilityHandler implements InvocationHandler {
     return UUID.nameUUIDFromBytes(config.server().name().getBytes(StandardCharsets.UTF_8)).toString();
   }
 
-  private Object handleFlushCache(Method method, Object[] args) throws MetaException {
+  private Object handleFlushCache(Method method, Object[] args) {
     if (config.security() != null && config.security().kerberosEnabled()) {
       String authMech = ClientRequestContext.authMechanism().orElse(null);
       String authUser = ClientRequestContext.authenticatedUser().orElse(null);
       boolean allowed = "GSSAPI".equalsIgnoreCase(authMech)
           && authUser != null
-          && (config.security().tokenStoreAdminPrincipals().contains(authUser)
+          && (PrincipalUtil.matchesConfiguredPrincipal(
+                  authUser, config.security().tokenStoreAdminPrincipals(), config.security().serverPrincipal())
               || RoutingMetaStoreProxy.isServicePrincipal(authUser, config.security()));
       if (!allowed) {
-        LOG.warn("requestId={} denied flushCache for user='{}' authMechanism={}",
+        RequestContext.currentObservation().recordNamespace(router.resolveCatalog(config.defaultCatalog(), ""));
+        LOG.debug("requestId={} ignoring flushCache for non-admin user='{}' authMechanism={} (no-op)",
             RequestContext.currentRequestId(), authUser, authMech);
-        throw new MetaException(
-            "Access denied: flushCache requires an admin or service Kerberos principal");
+        return null;
       }
     }
     configValueCache.invalidateAll();

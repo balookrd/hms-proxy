@@ -1,5 +1,7 @@
 package io.github.mmalykhin.hmsproxy.util;
 
+import java.util.Set;
+
 public final class PrincipalUtil {
   private PrincipalUtil() {}
 
@@ -30,5 +32,30 @@ public final class PrincipalUtil {
     }
     String realm = principalOrUser.substring(at + 1).trim();
     return realm.isEmpty() ? null : realm;
+  }
+
+  public static boolean matchesConfiguredPrincipal(
+      String caller,
+      Set<String> configuredPrincipals,
+      String serverPrincipal
+  ) {
+    if (caller == null || configuredPrincipals == null || configuredPrincipals.isEmpty()) {
+      return false;
+    }
+    if (configuredPrincipals.contains(caller)) {
+      return true;
+    }
+    String callerShort = shortUserName(caller);
+    String callerRealm = realm(caller);
+    String expectedRealm = realm(serverPrincipal);
+    if (expectedRealm != null && callerRealm != null && !expectedRealm.equals(callerRealm)) {
+      return false;
+    }
+    for (String entry : configuredPrincipals) {
+      if (entry != null && !entry.contains("@") && entry.equals(callerShort)) {
+        return true;
+      }
+    }
+    return false;
   }
 }
