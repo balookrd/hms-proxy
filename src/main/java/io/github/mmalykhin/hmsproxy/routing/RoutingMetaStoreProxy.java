@@ -179,6 +179,7 @@ public final class RoutingMetaStoreProxy implements InvocationHandler, Hortonwor
       } else {
         observation.markError();
       }
+      observation.recordError(throwable);
       long elapsedMs = elapsedMillis(startedAt);
       if (throwable instanceof Error) {
         LOG.error("requestId={} fatal error in method={} elapsedMs={}",
@@ -404,7 +405,20 @@ public final class RoutingMetaStoreProxy implements InvocationHandler, Hortonwor
     fields.put("operationClass", observation.operationClass());
     fields.put("catalog", observation.catalog());
     fields.put("backend", observation.backend());
+    if (observation.database() != null) {
+      fields.put("database", observation.database());
+    }
+    if (observation.table() != null) {
+      fields.put("table", observation.table());
+    }
     fields.put("status", observation.status());
+    if (observation.error() != null) {
+      fields.put("error", observation.error());
+    }
+    if (observation.accessResult() != null) {
+      fields.put("accessResult", observation.accessResult());
+      fields.put("rangerPolicyId", observation.rangerPolicyId());
+    }
     fields.put("durationMs", elapsedMs);
     fields.put("routed", observation.routed());
     fields.put("fanout", observation.fanout());

@@ -358,6 +358,9 @@ final class RoutingHandler implements InvocationHandler, NamespaceFallback {
 
     String backendDb = namespace.backendDbName();
     String tblName = (args.length >= 2 && args[1] instanceof String t) ? t : null;
+    if (tblName != null && HmsOperationPolicy.describe(method.getName()).mutating()) {
+      RequestContext.currentObservation().recordTable(tblName);
+    }
     boolean hasPlaceholderTableArg = tblName != null && (HivePlaceholderNamespace.isPlaceholderTable(dbName, tblName)
         || HivePlaceholderNamespace.isPlaceholderTable(backendDb, tblName)
         || SparkPlaceholderNamespace.isSparkReservedTable(dbName, tblName)
@@ -455,6 +458,9 @@ final class RoutingHandler implements InvocationHandler, NamespaceFallback {
     }
     CatalogRouter.ResolvedNamespace namespace = router.resolveDatabase(dbName);
     RequestContext.currentObservation().recordNamespace(namespace);
+    if (HmsOperationPolicy.describe(method.getName()).mutating()) {
+      RequestContext.currentObservation().recordTable(tblName);
+    }
     support.recordDefaultCatalogRouteIfImplicit(method.getName(), dbName, namespace);
 
     String backendDb = namespace.backendDbName();
@@ -540,6 +546,12 @@ final class RoutingHandler implements InvocationHandler, NamespaceFallback {
     }
     OperationMetadata operation = HmsOperationPolicy.describe(methodName);
     RequestContext.currentObservation().recordNamespace(extractedNamespace);
+    if (args != null && args.length > 0) {
+      String extractedTable = RoutingSupport.extractTableName(args[0]);
+      if (extractedTable != null) {
+        RequestContext.currentObservation().recordTable(extractedTable);
+      }
+    }
     support.validateCatalogAccess(extractedNamespace.backend(), methodName, extractedNamespace.backendDbName());
     if (List.class.isAssignableFrom(method.getReturnType())
         && !support.isDatabaseAccessible(methodName, extractedNamespace)) {

@@ -13,6 +13,15 @@ public final class NoOpMetadataAuthorizer implements MetadataAuthorizer {
   }
 
   @Override
+  public AuthorizationDecision checkDatabaseAccess(
+      String catalogName,
+      String backendDbName,
+      ImpersonationContext impersonation
+  ) {
+    return AuthorizationDecision.notEvaluatedAllow();
+  }
+
+  @Override
   public List<String> filterDatabases(String catalogName, List<String> backendDbNames, ImpersonationContext impersonation) {
     return backendDbNames == null ? List.of() : new ArrayList<>(backendDbNames);
   }
@@ -20,6 +29,16 @@ public final class NoOpMetadataAuthorizer implements MetadataAuthorizer {
   @Override
   public boolean isTableAllowed(String catalogName, String backendDbName, String tableName, ImpersonationContext impersonation) {
     return true;
+  }
+
+  @Override
+  public AuthorizationDecision checkTableAccess(
+      String catalogName,
+      String backendDbName,
+      String tableName,
+      ImpersonationContext impersonation
+  ) {
+    return AuthorizationDecision.notEvaluatedAllow();
   }
 
   @Override

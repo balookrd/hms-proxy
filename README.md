@@ -656,16 +656,21 @@ Proxy также пишет один structured audit log на каждый за
 `io.github.mmalykhin.hmsproxy.audit`. Каждая запись — single-line JSON с полями
 `requestId`, `method`, `operationClass`, `catalog`, `backend`, `status`, `durationMs`,
 `remoteAddress`, `authenticatedUser`, `routed`, `fanout`, `fallback` и
-`defaultCatalogRouted`.
+`defaultCatalogRouted`. Когда для запроса известен целевой объект, добавляются `database` и
+`table`; при ошибке — краткое поле `error` (`<ExceptionClass>: <message>`, обрезаемое до 512
+символов); когда выполняется проверка Ranger (или bypass для service principal) — `accessResult`
+(`allowed`, `denied` или `bypass`) и `rangerPolicyId` (числовой ID сматчившейся политики Ranger,
+включая явные deny-политики, либо `null`, если доступа нет по default deny, при ошибке или при
+`bypass`).
 
-Значения, которые приходят от клиента (`authenticatedUser`, `remoteAddress`), экранируются по
-правилам JSON, включая все управляющие символы ниже `0x20`, поэтому враждебный principal или адрес
-не сломает разбор записи в log collector. Не-ASCII символы выводятся как есть, в UTF-8.
+Значения, которые приходят от клиента (`authenticatedUser`, `remoteAddress`, `error`), экранируются
+по правилам JSON, включая все управляющие символы ниже `0x20`, поэтому враждебный principal или
+адрес не сломает разбор записи в log collector. Не-ASCII символы выводятся как есть, в UTF-8.
 
 Пример:
 
 ```json
-{"event":"hms_proxy_audit","requestId":42,"method":"get_table","operationClass":"metadata_read","catalog":"catalog1","backend":"catalog1","status":"ok","durationMs":8,"routed":true,"fanout":false,"fallback":false,"defaultCatalogRouted":false,"remoteAddress":"10.20.30.40","authenticatedUser":"alice@EXAMPLE.COM"}
+{"event":"hms_proxy_audit","requestId":42,"method":"get_table_req","operationClass":"metadata_read","catalog":"catalog1","backend":"catalog1","database":"hr_dm","table":"employees","status":"ok","accessResult":"allowed","rangerPolicyId":17,"durationMs":8,"routed":true,"fanout":false,"fallback":false,"defaultCatalogRouted":false,"remoteAddress":"10.20.30.40","authenticatedUser":"alice@EXAMPLE.COM"}
 ```
 
 В комплектном `log4j.properties` этот logger направлен в собственный appender

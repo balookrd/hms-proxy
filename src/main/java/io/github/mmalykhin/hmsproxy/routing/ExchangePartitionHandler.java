@@ -34,6 +34,7 @@ final class ExchangePartitionHandler implements SpecialCaseHandler {
     }
 
     RequestContext.currentObservation().recordNamespace(sourceNamespace);
+    RequestContext.currentObservation().recordTable(sourceTable);
     support.recordDefaultCatalogRouteIfImplicit(methodName, sourceDb, sourceNamespace);
     CatalogBackend backend = sourceNamespace.backend();
     support.validateCatalogAccess(backend, methodName, sourceNamespace.backendDbName());

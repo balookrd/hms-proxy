@@ -418,8 +418,13 @@ final class RoutingSupport {
     }
     if (!isServicePrincipalBypass()) {
       ImpersonationContext impersonation = resolveImpersonationOrThrowMeta(methodName);
-      if (!metadataAuthorizer.isDatabaseAllowed(namespace.catalogName(), namespace.backendDbName(), impersonation)) {
-        logRangerAccessDenied(methodName, "database", namespace.catalogName(), namespace.backendDbName(), null, impersonation);
+      io.github.mmalykhin.hmsproxy.security.ranger.AuthorizationDecision decision =
+          metadataAuthorizer.checkDatabaseAccess(namespace.catalogName(), namespace.backendDbName(), impersonation);
+      RequestContext.currentObservation().recordAccessDecision(decision);
+      if (!decision.allowed()) {
+        logRangerAccessDenied(
+            methodName, "database", namespace.catalogName(), namespace.backendDbName(), null,
+            impersonation, decision.policyId());
         recordFilteredObject(methodName, namespace.catalogName(), "database");
         if (maskUnauthorizedAsNotFound(namespace.catalogName())) {
           throw new NoSuchObjectException(
@@ -430,6 +435,8 @@ final class RoutingSupport {
             "Access denied: Database '" + namespace.externalDbName() + "' is not accessible in proxy catalog '"
                 + namespace.catalogName() + "'");
       }
+    } else {
+      RequestContext.currentObservation().recordAccessBypass();
     }
     if (federationLayer.isDatabaseExposed(namespace)) {
       return;
@@ -453,8 +460,13 @@ final class RoutingSupport {
     }
     if (!isServicePrincipalBypass()) {
       ImpersonationContext impersonation = resolveImpersonationOrThrow(method);
-      if (!metadataAuthorizer.isDatabaseAllowed(namespace.catalogName(), namespace.backendDbName(), impersonation)) {
-        logRangerAccessDenied(methodName, "database", namespace.catalogName(), namespace.backendDbName(), null, impersonation);
+      io.github.mmalykhin.hmsproxy.security.ranger.AuthorizationDecision decision =
+          metadataAuthorizer.checkDatabaseAccess(namespace.catalogName(), namespace.backendDbName(), impersonation);
+      RequestContext.currentObservation().recordAccessDecision(decision);
+      if (!decision.allowed()) {
+        logRangerAccessDenied(
+            methodName, "database", namespace.catalogName(), namespace.backendDbName(), null,
+            impersonation, decision.policyId());
         recordFilteredObject(methodName, namespace.catalogName(), "database");
         if (maskUnauthorizedAsNotFound(namespace.catalogName())) {
           throwAppropriateException(method,
@@ -465,6 +477,8 @@ final class RoutingSupport {
             "Access denied: Database '" + namespace.externalDbName() + "' is not accessible in proxy catalog '"
                 + namespace.catalogName() + "'");
       }
+    } else {
+      RequestContext.currentObservation().recordAccessBypass();
     }
     if (federationLayer.isDatabaseExposed(namespace)) {
       return;
@@ -480,6 +494,7 @@ final class RoutingSupport {
       CatalogRouter.ResolvedNamespace namespace,
       String tableName
   ) throws TException {
+    RequestContext.currentObservation().recordTable(tableName);
     if (HivePlaceholderNamespace.isPlaceholderTable(namespace.backendDbName(), tableName)) {
       recordFilteredObject(methodName, namespace.catalogName(), "table");
       throw new NoSuchObjectException(
@@ -492,8 +507,13 @@ final class RoutingSupport {
     }
     if (!isServicePrincipalBypass()) {
       ImpersonationContext impersonation = resolveImpersonationOrThrowMeta(methodName);
-      if (!metadataAuthorizer.isTableAllowed(namespace.catalogName(), namespace.backendDbName(), tableName, impersonation)) {
-        logRangerAccessDenied(methodName, "table", namespace.catalogName(), namespace.backendDbName(), tableName, impersonation);
+      io.github.mmalykhin.hmsproxy.security.ranger.AuthorizationDecision decision =
+          metadataAuthorizer.checkTableAccess(namespace.catalogName(), namespace.backendDbName(), tableName, impersonation);
+      RequestContext.currentObservation().recordAccessDecision(decision);
+      if (!decision.allowed()) {
+        logRangerAccessDenied(
+            methodName, "table", namespace.catalogName(), namespace.backendDbName(), tableName,
+            impersonation, decision.policyId());
         recordFilteredObject(methodName, namespace.catalogName(), "table");
         if (maskUnauthorizedAsNotFound(namespace.catalogName())) {
           throw new NoSuchObjectException(
@@ -504,6 +524,8 @@ final class RoutingSupport {
             "Access denied: Table '" + namespace.externalDbName() + "." + tableName + "' is not accessible in proxy catalog '"
                 + namespace.catalogName() + "'");
       }
+    } else {
+      RequestContext.currentObservation().recordAccessBypass();
     }
     if (federationLayer.isTableExposed(namespace, tableName)) {
       return;
@@ -520,6 +542,7 @@ final class RoutingSupport {
       String tableName
   ) throws TException {
     String methodName = method != null ? method.getName() : "unknown";
+    RequestContext.currentObservation().recordTable(tableName);
     if (HivePlaceholderNamespace.isPlaceholderTable(namespace.backendDbName(), tableName)) {
       recordFilteredObject(methodName, namespace.catalogName(), "table");
       throwAppropriateException(method, namespace.externalDbName() + "." + tableName + " table not found");
@@ -531,8 +554,13 @@ final class RoutingSupport {
     }
     if (!isServicePrincipalBypass()) {
       ImpersonationContext impersonation = resolveImpersonationOrThrow(method);
-      if (!metadataAuthorizer.isTableAllowed(namespace.catalogName(), namespace.backendDbName(), tableName, impersonation)) {
-        logRangerAccessDenied(methodName, "table", namespace.catalogName(), namespace.backendDbName(), tableName, impersonation);
+      io.github.mmalykhin.hmsproxy.security.ranger.AuthorizationDecision decision =
+          metadataAuthorizer.checkTableAccess(namespace.catalogName(), namespace.backendDbName(), tableName, impersonation);
+      RequestContext.currentObservation().recordAccessDecision(decision);
+      if (!decision.allowed()) {
+        logRangerAccessDenied(
+            methodName, "table", namespace.catalogName(), namespace.backendDbName(), tableName,
+            impersonation, decision.policyId());
         recordFilteredObject(methodName, namespace.catalogName(), "table");
         if (maskUnauthorizedAsNotFound(namespace.catalogName())) {
           throwAppropriateException(method,
@@ -543,6 +571,8 @@ final class RoutingSupport {
             "Access denied: Table '" + namespace.externalDbName() + "." + tableName + "' is not accessible in proxy catalog '"
                 + namespace.catalogName() + "'");
       }
+    } else {
+      RequestContext.currentObservation().recordAccessBypass();
     }
     if (federationLayer.isTableExposed(namespace, tableName)) {
       return;
@@ -559,8 +589,11 @@ final class RoutingSupport {
       String catalogName,
       String backendDbName,
       String tableName,
-      ImpersonationContext impersonation
+      ImpersonationContext impersonation,
+      Long policyId
   ) {
+    long requestId = RequestContext.currentRequestId();
+    String policyLabel = policyId != null ? String.valueOf(policyId) : "none";
     String user = impersonation != null && impersonation.userName() != null ? impersonation.userName() : "<none>";
     List<String> groups = impersonation != null && impersonation.groupNames() != null
         ? impersonation.groupNames()
@@ -568,14 +601,14 @@ final class RoutingSupport {
     String authMechanism = ClientRequestContext.authMechanism().orElse("-");
     String remoteAddress = ClientRequestContext.remoteAddress().orElse("-");
     if (tableName != null) {
-      LOG.warn("Ranger denied {} access during {} for catalog='{}' db='{}' table='{}' user='{}' "
-              + "groupsCount={} groups={} authMechanism='{}' remoteAddress='{}'",
-          objectType, methodName, catalogName, backendDbName, tableName, user,
+      LOG.warn("requestId={} Ranger denied {} access during {} for catalog='{}' db='{}' table='{}' "
+              + "policyId={} user='{}' groupsCount={} groups={} authMechanism='{}' remoteAddress='{}'",
+          requestId, objectType, methodName, catalogName, backendDbName, tableName, policyLabel, user,
           groups.size(), formatGroupsPreview(groups), authMechanism, remoteAddress);
     } else {
-      LOG.warn("Ranger denied {} access during {} for catalog='{}' db='{}' user='{}' "
-              + "groupsCount={} groups={} authMechanism='{}' remoteAddress='{}'",
-          objectType, methodName, catalogName, backendDbName, user,
+      LOG.warn("requestId={} Ranger denied {} access during {} for catalog='{}' db='{}' "
+              + "policyId={} user='{}' groupsCount={} groups={} authMechanism='{}' remoteAddress='{}'",
+          requestId, objectType, methodName, catalogName, backendDbName, policyLabel, user,
           groups.size(), formatGroupsPreview(groups), authMechanism, remoteAddress);
     }
   }

@@ -95,6 +95,7 @@ final class AlterTableHandler implements SpecialCaseHandler {
     }
 
     RequestContext.currentObservation().recordNamespace(sourceNamespace);
+    RequestContext.currentObservation().recordTable(sourceTable != null ? sourceTable : targetTable);
     support.recordDefaultCatalogRouteIfImplicit(methodName, sourceCat, sourceDb, sourceNamespace);
     CatalogBackend backend = sourceNamespace.backend();
     support.validateCatalogAccess(backend, methodName, sourceNamespace.backendDbName());

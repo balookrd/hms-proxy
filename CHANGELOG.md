@@ -8,6 +8,12 @@ English version: [CHANGELOG.en.md](CHANGELOG.en.md).
 
 ## [Unreleased]
 
+### Добавлено / Улучшено
+
+- **Детализация авторизации Ranger, объекта и ошибки в structured audit-логе и WARN-логе отказов (`AuthorizationDecision`, `RangerMetadataAuthorizer`, `RequestObservation`, `RoutingSupport`, `RoutingMetaStoreProxy`)**:
+  - В JSON-события `hms_proxy_audit` (`hms-proxy-audit.log`) добавлены поля `accessResult` (`allowed` / `denied` / `bypass`), `rangerPolicyId` (ID сматчившейся политики Ranger, включая явные deny-политики, либо `null` при default deny / ошибке / bypass), `database`, `table` и `error` (краткое `<ExceptionClass>: <message>` при ошибке), что позволяет отличать отказы доступа от остальных ошибок и видеть политику доступа без ручного сведения двух логов.
+  - В `WARN`-лог отказа Ranger (`RoutingSupport.logRangerAccessDenied` в `hms-proxy.log`) добавлены `requestId` и `policyId` (`none` при default deny).
+
 ### Исправлено
 
 - **Исправлено «залипание» новых групп AD/LDAP в дисковом кэше групп (`GroupDiskCache`, `GroupDiskCacheConfig`, `UserGroupResolver`, `ManagementHttpServer`)**:

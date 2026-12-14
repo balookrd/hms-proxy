@@ -8,6 +8,12 @@ For a Russian version, see [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
 
+### Added / Improved
+
+- **Ranger authorization decision, policy ID, target object, and error details in structured audit and denial logs (`AuthorizationDecision`, `RangerMetadataAuthorizer`, `RequestObservation`, `RoutingSupport`, `RoutingMetaStoreProxy`)**:
+  - Enriched `hms_proxy_audit` JSON records (`hms-proxy-audit.log`) with `accessResult` (`allowed` / `denied` / `bypass`), `rangerPolicyId` (matching Ranger policy ID, including explicit deny policies, or `null` on default deny / fail-closed error / bypass), `database`, `table`, and `error` (compact `<ExceptionClass>: <message>` on failure), making authorization outcomes distinguishable from backend/client errors without joining two log files.
+  - Added `requestId` and `policyId` (`none` on default deny) to the Ranger denial `WARN` log (`RoutingSupport.logRangerAccessDenied` in `hms-proxy.log`).
+
 ### Fixed
 
 - **Fixed stale AD/LDAP group memberships lingering in the on-disk group cache (`GroupDiskCache`, `GroupDiskCacheConfig`, `UserGroupResolver`, `ManagementHttpServer`)**:

@@ -60,6 +60,7 @@ final class DropTableHandler implements SpecialCaseHandler, AutoCloseable {
     }
     CatalogRouter.ResolvedNamespace namespace = support.router.resolveDatabase(dbName);
     RequestContext.currentObservation().recordNamespace(namespace);
+    RequestContext.currentObservation().recordTable((String) args[1]);
     support.recordDefaultCatalogRouteIfImplicit(method.getName(), dbName, namespace);
     support.validateCatalogAccess(namespace.backend(), method.getName(), namespace.backendDbName());
     Object[] routedArgs = support.federationLayer.internalizeDbStringArguments(args, namespace);

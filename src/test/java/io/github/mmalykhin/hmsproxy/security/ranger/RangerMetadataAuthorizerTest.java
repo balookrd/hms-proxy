@@ -457,4 +457,84 @@ public class RangerMetadataAuthorizerTest {
         RangerMetadataAuthorizer.extractFirstCn("CN=team+gid=42,OU=Groups"));
     Assert.assertNull(RangerMetadataAuthorizer.extractFirstCn("OU=Groups,CN=analysts"));
   }
+
+  @Test
+  public void testAuthorizationDecisionReturnsPolicyIdAndEvaluatedFlag() {
+    ImpersonationContext alice = new ImpersonationContext("alice", List.of("sales_grp"));
+    ImpersonationContext bob = new ImpersonationContext("bob", List.of("finance_grp"));
+    ImpersonationContext eve = new ImpersonationContext("eve", List.of("other_grp"));
+
+    // NoOpMetadataAuthorizer is not evaluated
+    AuthorizationDecision noOpDb = NoOpMetadataAuthorizer.INSTANCE.checkDatabaseAccess("cat1", "sales", alice);
+    Assert.assertTrue(noOpDb.allowed());
+    Assert.assertNull(noOpDb.policyId());
+    Assert.assertFalse(noOpDb.evaluated());
+
+    AuthorizationDecision noOpTbl = NoOpMetadataAuthorizer.INSTANCE.checkTableAccess("cat1", "sales", "orders", alice);
+    Assert.assertTrue(noOpTbl.allowed());
+    Assert.assertNull(noOpTbl.policyId());
+    Assert.assertFalse(noOpTbl.evaluated());
+
+    CatalogRangerConfig rangerConfig = new CatalogRangerConfig(
+        true, null, "policy_id_svc", "hive", "hms-proxy", null, 30000L, 5000, 5000, null, null, null, false);
+    RangerConfig globalRanger = new RangerConfig(true, rangerConfig, Map.of("cat1", rangerConfig));
+    CatalogConfig catConfig = testCatalogConfig(rangerConfig);
+
+    ServicePolicies servicePolicies = buildServicePolicies("policy_id_svc");
+    // Policy 4: explicit deny for eve on database: sales, table: secret
+    RangerPolicy denyPolicy = new RangerPolicy();
+    denyPolicy.setId(4L);
+    denyPolicy.setService("policy_id_svc");
+    denyPolicy.setName("deny_eve_secret");
+    denyPolicy.setResources(Map.of(
+        "database", new RangerPolicy.RangerPolicyResource("sales"),
+        "table", new RangerPolicy.RangerPolicyResource("secret")
+    ));
+    RangerPolicy.RangerPolicyItem denyItem = new RangerPolicy.RangerPolicyItem();
+    denyItem.setUsers(List.of("eve"));
+    denyItem.setAccesses(List.of(new RangerPolicy.RangerPolicyItemAccess("select", true)));
+    denyPolicy.setDenyPolicyItems(List.of(denyItem));
+    List<RangerPolicy> allPolicies = new java.util.ArrayList<>(servicePolicies.getPolicies());
+    allPolicies.add(denyPolicy);
+    servicePolicies.setPolicies(allPolicies);
+
+    try (RangerMetadataAuthorizer authorizer = new RangerMetadataAuthorizer(globalRanger, Map.of("cat1", catConfig)) {
+      @Override
+      protected RangerBasePlugin createPlugin(String catalogName, CatalogRangerConfig config) {
+        RangerBasePlugin plugin = super.createPlugin(catalogName, config);
+        plugin.setPolicies(servicePolicies);
+        return plugin;
+      }
+    }) {
+      // Allow via policy 1
+      AuthorizationDecision allowDb = authorizer.checkDatabaseAccess("cat1", "sales", alice);
+      Assert.assertTrue(allowDb.allowed());
+      Assert.assertEquals(Long.valueOf(1L), allowDb.policyId());
+      Assert.assertTrue(allowDb.evaluated());
+
+      // Allow via policy 2
+      AuthorizationDecision allowTbl = authorizer.checkTableAccess("cat1", "finance", "reports", bob);
+      Assert.assertTrue(allowTbl.allowed());
+      Assert.assertEquals(Long.valueOf(2L), allowTbl.policyId());
+      Assert.assertTrue(allowTbl.evaluated());
+
+      // Default deny (no matching policy -> policyId is null)
+      AuthorizationDecision defaultDeny = authorizer.checkTableAccess("cat1", "finance", "salaries", bob);
+      Assert.assertFalse(defaultDeny.allowed());
+      Assert.assertNull(defaultDeny.policyId());
+      Assert.assertTrue(defaultDeny.evaluated());
+
+      // Explicit deny policy 4 (must preserve deny policyId even after fallback read/show checks)
+      AuthorizationDecision explicitDeny = authorizer.checkTableAccess("cat1", "sales", "secret", eve);
+      Assert.assertFalse(explicitDeny.allowed());
+      Assert.assertEquals(Long.valueOf(4L), explicitDeny.policyId());
+      Assert.assertTrue(explicitDeny.evaluated());
+
+      // Unconfigured catalog -> not evaluated
+      AuthorizationDecision unconfigured = authorizer.checkTableAccess("other_cat", "sales", "orders", eve);
+      Assert.assertTrue(unconfigured.allowed());
+      Assert.assertNull(unconfigured.policyId());
+      Assert.assertFalse(unconfigured.evaluated());
+    }
+  }
 }

@@ -170,43 +170,53 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
 
   @Override
   public boolean isDatabaseAllowed(String catalogName, String backendDbName, ImpersonationContext impersonation) {
+    return checkDatabaseAccess(catalogName, backendDbName, impersonation).allowed();
+  }
+
+  @Override
+  public AuthorizationDecision checkDatabaseAccess(
+      String catalogName,
+      String backendDbName,
+      ImpersonationContext impersonation
+  ) {
     if (closed || catalogName == null) {
-      return false;
+      return AuthorizationDecision.deny();
     }
     RangerBasePlugin plugin = pluginsByCatalog.get(catalogName);
     if (plugin == null) {
-      return true;
+      return AuthorizationDecision.notEvaluatedAllow();
     }
     Lock readLock = lifecycleLock.readLock();
     readLock.lock();
     try {
       if (closed) {
-        return false;
+        return AuthorizationDecision.deny();
       }
-      return isDatabaseAllowedWithPlugin(catalogName, plugin, backendDbName, impersonation);
+      return checkDatabaseAccessWithPlugin(catalogName, plugin, backendDbName, impersonation);
     } finally {
       readLock.unlock();
     }
   }
 
-  private boolean isDatabaseAllowedWithPlugin(
+  private AuthorizationDecision checkDatabaseAccessWithPlugin(
       String catalogName,
       RangerBasePlugin plugin,
       String backendDbName,
       ImpersonationContext impersonation
   ) {
     if (backendDbName == null || backendDbName.isBlank()) {
-      return false;
+      return AuthorizationDecision.deny();
     }
     if (impersonation == null || impersonation.userName() == null || impersonation.userName().isBlank()) {
       LOG.warn("Denying Ranger database check for catalog '{}' db='{}' because impersonation context is missing",
           catalogName, backendDbName);
-      return false;
+      return AuthorizationDecision.deny();
     }
 
     long startNanos = System.nanoTime();
     String accessTypeUsed = "select";
     boolean allowed = false;
+    long matchedPolicyId = -1L;
 
     RangerAccessResourceImpl resource = new RangerAccessResourceImpl();
     resource.setValue("database", backendDbName);
@@ -215,7 +225,11 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
     RangerAccessResult finalResult = evaluateAccessWithRetry(plugin, request);
     if (finalResult != null && finalResult.getIsAllowed()) {
       allowed = true;
+      matchedPolicyId = finalResult.getPolicyId();
     } else {
+      if (finalResult != null && finalResult.getPolicyId() > 0L) {
+        matchedPolicyId = finalResult.getPolicyId();
+      }
       // Try fallback access types "read" and "use"
       request = createAccessRequest(resource, impersonation, "read");
       RangerAccessResult readResult = evaluateAccessWithRetry(plugin, request);
@@ -225,7 +239,11 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
       if (readResult != null && readResult.getIsAllowed()) {
         accessTypeUsed = "read";
         allowed = true;
+        matchedPolicyId = readResult.getPolicyId();
       } else {
+        if (matchedPolicyId <= 0L && readResult != null && readResult.getPolicyId() > 0L) {
+          matchedPolicyId = readResult.getPolicyId();
+        }
         request = createAccessRequest(resource, impersonation, "use");
         RangerAccessResult useResult = evaluateAccessWithRetry(plugin, request);
         if (useResult != null) {
@@ -234,6 +252,9 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
         if (useResult != null && useResult.getIsAllowed()) {
           accessTypeUsed = "use";
           allowed = true;
+          matchedPolicyId = useResult.getPolicyId();
+        } else if (matchedPolicyId <= 0L && useResult != null && useResult.getPolicyId() > 0L) {
+          matchedPolicyId = useResult.getPolicyId();
         }
       }
     }
@@ -250,7 +271,7 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
           allowed ? "allowed" : "denied",
           durationSeconds);
     }
-    return allowed;
+    return allowed ? AuthorizationDecision.allow(matchedPolicyId) : AuthorizationDecision.deny(matchedPolicyId);
   }
 
   @Override
@@ -282,7 +303,7 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
       List<String> visible = new ArrayList<>(backendDbNames.size());
       int filtered = 0;
       for (String dbName : backendDbNames) {
-        if (isDatabaseAllowedWithPlugin(catalogName, plugin, dbName, impersonation)) {
+        if (checkDatabaseAccessWithPlugin(catalogName, plugin, dbName, impersonation).allowed()) {
           visible.add(dbName);
         } else {
           filtered++;
@@ -299,26 +320,36 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
 
   @Override
   public boolean isTableAllowed(String catalogName, String backendDbName, String tableName, ImpersonationContext impersonation) {
+    return checkTableAccess(catalogName, backendDbName, tableName, impersonation).allowed();
+  }
+
+  @Override
+  public AuthorizationDecision checkTableAccess(
+      String catalogName,
+      String backendDbName,
+      String tableName,
+      ImpersonationContext impersonation
+  ) {
     if (closed || catalogName == null) {
-      return false;
+      return AuthorizationDecision.deny();
     }
     RangerBasePlugin plugin = pluginsByCatalog.get(catalogName);
     if (plugin == null) {
-      return true;
+      return AuthorizationDecision.notEvaluatedAllow();
     }
     Lock readLock = lifecycleLock.readLock();
     readLock.lock();
     try {
       if (closed) {
-        return false;
+        return AuthorizationDecision.deny();
       }
-      return isTableAllowedWithPlugin(catalogName, plugin, backendDbName, tableName, impersonation);
+      return checkTableAccessWithPlugin(catalogName, plugin, backendDbName, tableName, impersonation);
     } finally {
       readLock.unlock();
     }
   }
 
-  private boolean isTableAllowedWithPlugin(
+  private AuthorizationDecision checkTableAccessWithPlugin(
       String catalogName,
       RangerBasePlugin plugin,
       String backendDbName,
@@ -326,17 +357,18 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
       ImpersonationContext impersonation
   ) {
     if (backendDbName == null || backendDbName.isBlank() || tableName == null || tableName.isBlank()) {
-      return false;
+      return AuthorizationDecision.deny();
     }
     if (impersonation == null || impersonation.userName() == null || impersonation.userName().isBlank()) {
       LOG.warn("Denying Ranger table check for catalog '{}' db='{}' table='{}' because impersonation context is missing",
           catalogName, backendDbName, tableName);
-      return false;
+      return AuthorizationDecision.deny();
     }
 
     long startNanos = System.nanoTime();
     String accessTypeUsed = "select";
     boolean allowed = false;
+    long matchedPolicyId = -1L;
 
     RangerAccessResourceImpl resource = new RangerAccessResourceImpl();
     resource.setValue("database", backendDbName);
@@ -346,7 +378,11 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
     RangerAccessResult finalResult = evaluateAccessWithRetry(plugin, request);
     if (finalResult != null && finalResult.getIsAllowed()) {
       allowed = true;
+      matchedPolicyId = finalResult.getPolicyId();
     } else {
+      if (finalResult != null && finalResult.getPolicyId() > 0L) {
+        matchedPolicyId = finalResult.getPolicyId();
+      }
       // Try fallback access types "read" and "show"
       request = createAccessRequest(resource, impersonation, "read");
       RangerAccessResult readResult = evaluateAccessWithRetry(plugin, request);
@@ -356,7 +392,11 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
       if (readResult != null && readResult.getIsAllowed()) {
         accessTypeUsed = "read";
         allowed = true;
+        matchedPolicyId = readResult.getPolicyId();
       } else {
+        if (matchedPolicyId <= 0L && readResult != null && readResult.getPolicyId() > 0L) {
+          matchedPolicyId = readResult.getPolicyId();
+        }
         request = createAccessRequest(resource, impersonation, "show");
         RangerAccessResult showResult = evaluateAccessWithRetry(plugin, request);
         if (showResult != null) {
@@ -365,6 +405,9 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
         if (showResult != null && showResult.getIsAllowed()) {
           accessTypeUsed = "show";
           allowed = true;
+          matchedPolicyId = showResult.getPolicyId();
+        } else if (matchedPolicyId <= 0L && showResult != null && showResult.getPolicyId() > 0L) {
+          matchedPolicyId = showResult.getPolicyId();
         }
       }
     }
@@ -381,7 +424,7 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
           allowed ? "allowed" : "denied",
           durationSeconds);
     }
-    return allowed;
+    return allowed ? AuthorizationDecision.allow(matchedPolicyId) : AuthorizationDecision.deny(matchedPolicyId);
   }
 
   @Override
@@ -413,7 +456,7 @@ public class RangerMetadataAuthorizer implements MetadataAuthorizer {
       List<String> visible = new ArrayList<>(tableNames.size());
       int filtered = 0;
       for (String tableName : tableNames) {
-        if (isTableAllowedWithPlugin(catalogName, plugin, backendDbName, tableName, impersonation)) {
+        if (checkTableAccessWithPlugin(catalogName, plugin, backendDbName, tableName, impersonation).allowed()) {
           visible.add(tableName);
         } else {
           filtered++;

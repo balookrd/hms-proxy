@@ -686,16 +686,21 @@ The proxy emits one structured audit log record per request through the logger
 `io.github.mmalykhin.hmsproxy.audit`. Each record is a single-line JSON object with fields such as
 `requestId`, `method`, `operationClass`, `catalog`, `backend`, `status`, `durationMs`,
 `remoteAddress`, `authenticatedUser`, `routed`, `fanout`, `fallback`, and
-`defaultCatalogRouted`.
+`defaultCatalogRouted`. When a request targets a specific object, `database` and `table` are
+included; on errors, a compact `error` field (`<ExceptionClass>: <message>`, capped at 512
+characters) is added; when Ranger evaluates the request (or is bypassed for the service principal),
+`accessResult` (`allowed`, `denied`, or `bypass`) and `rangerPolicyId` (positive matching Ranger
+policy ID, including explicit deny policies, or `null` on default deny / fail-closed error /
+`bypass`) are included.
 
-Client-controlled values (`authenticatedUser`, `remoteAddress`) are JSON-escaped, including every
-control character below `0x20`, so a hostile principal or address cannot break the record for log
-collectors. Non-ASCII characters are emitted verbatim as UTF-8.
+Client-controlled values (`authenticatedUser`, `remoteAddress`, `error`) are JSON-escaped, including
+every control character below `0x20`, so a hostile principal or address cannot break the record for
+log collectors. Non-ASCII characters are emitted verbatim as UTF-8.
 
 Example:
 
 ```json
-{"event":"hms_proxy_audit","requestId":42,"method":"get_table","operationClass":"metadata_read","catalog":"catalog1","backend":"catalog1","status":"ok","durationMs":8,"routed":true,"fanout":false,"fallback":false,"defaultCatalogRouted":false,"remoteAddress":"10.20.30.40","authenticatedUser":"alice@EXAMPLE.COM"}
+{"event":"hms_proxy_audit","requestId":42,"method":"get_table_req","operationClass":"metadata_read","catalog":"catalog1","backend":"catalog1","database":"hr_dm","table":"employees","status":"ok","accessResult":"allowed","rangerPolicyId":17,"durationMs":8,"routed":true,"fanout":false,"fallback":false,"defaultCatalogRouted":false,"remoteAddress":"10.20.30.40","authenticatedUser":"alice@EXAMPLE.COM"}
 ```
 
 The bundled `log4j.properties` routes this logger to its own appender, `logs/hms-proxy-audit.log`

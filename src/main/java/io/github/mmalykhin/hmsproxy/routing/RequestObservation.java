@@ -1,6 +1,7 @@
 package io.github.mmalykhin.hmsproxy.routing;
 
 import io.github.mmalykhin.hmsproxy.config.operation.HmsOperationPolicy;
+import io.github.mmalykhin.hmsproxy.security.ranger.AuthorizationDecision;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -13,12 +14,19 @@ import java.util.Set;
  * observation on the request thread.
  */
 final class RequestObservation {
+  private static final int MAX_ERROR_LENGTH = 512;
+
   private final String method;
   private final String operationClass;
   private final Set<String> rateLimitedCatalogs = new LinkedHashSet<>();
   private String catalog = "none";
   private String backend = "none";
+  private String database;
+  private String table;
   private String status = "ok";
+  private String error;
+  private String accessResult;
+  private Long rangerPolicyId;
   private boolean routed;
   private boolean fanout;
   private boolean fallback;
@@ -41,8 +49,28 @@ final class RequestObservation {
     return backend;
   }
 
+  String database() {
+    return database;
+  }
+
+  String table() {
+    return table;
+  }
+
   String status() {
     return status;
+  }
+
+  String error() {
+    return error;
+  }
+
+  String accessResult() {
+    return accessResult;
+  }
+
+  Long rangerPolicyId() {
+    return rangerPolicyId;
   }
 
   String operationClass() {
@@ -68,7 +96,42 @@ final class RequestObservation {
   void recordNamespace(CatalogRouter.ResolvedNamespace namespace) {
     catalog = namespace.catalogName();
     backend = namespace.backend() != null ? namespace.backend().name() : namespace.catalogName();
+    if (namespace.backendDbName() != null && !namespace.backendDbName().isBlank()) {
+      database = namespace.backendDbName();
+    }
     routed = true;
+  }
+
+  void recordTable(String tableName) {
+    if (tableName != null && !tableName.isBlank()) {
+      table = tableName;
+    }
+  }
+
+  void recordAccessDecision(AuthorizationDecision decision) {
+    if (decision == null || !decision.evaluated()) {
+      return;
+    }
+    accessResult = decision.allowed() ? "allowed" : "denied";
+    rangerPolicyId = decision.policyId();
+  }
+
+  void recordAccessBypass() {
+    accessResult = "bypass";
+    rangerPolicyId = null;
+  }
+
+  void recordError(Throwable throwable) {
+    if (throwable == null) {
+      return;
+    }
+    String typeName = throwable.getClass().getSimpleName();
+    String message = throwable.getMessage();
+    String formatted = (message == null || message.isBlank()) ? typeName : typeName + ": " + message;
+    if (formatted.length() > MAX_ERROR_LENGTH) {
+      formatted = formatted.substring(0, MAX_ERROR_LENGTH - 3) + "...";
+    }
+    error = formatted;
   }
 
   void recordBackend(String backendName) {

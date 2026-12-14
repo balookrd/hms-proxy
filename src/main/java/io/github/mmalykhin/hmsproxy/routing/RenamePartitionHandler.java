@@ -77,6 +77,7 @@ final class RenamePartitionHandler implements SpecialCaseHandler {
         ? support.resolveRequestNamespace(reqCatName, dbName)
         : support.router.resolveDatabase(dbName);
     RequestContext.currentObservation().recordNamespace(namespace);
+    RequestContext.currentObservation().recordTable(tableName);
     support.recordDefaultCatalogRouteIfImplicit(methodName, reqCatName, dbName, namespace);
     CatalogBackend backend = namespace.backend();
     support.validateCatalogAccess(backend, methodName, namespace.backendDbName());

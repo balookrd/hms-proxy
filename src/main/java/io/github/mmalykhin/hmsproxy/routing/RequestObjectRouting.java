@@ -60,6 +60,9 @@ final class RequestObjectRouting {
     }
     CatalogRouter.ResolvedNamespace namespace = support.resolveRequestNamespace(catName, dbName);
     RequestContext.currentObservation().recordNamespace(namespace);
+    if (tableName != null && !tableName.isBlank()) {
+      RequestContext.currentObservation().recordTable(tableName);
+    }
     support.recordDefaultCatalogRouteIfImplicit(methodName, catName, dbName, namespace);
     return new ResolvedRequest(request, catName, dbName, tableName, namespace);
   }
